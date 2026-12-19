@@ -25,7 +25,11 @@ where
             match handle.await {
                 Ok(Ok(())) => {}
                 Ok(Err(e)) => error!("enqueue_async failed for {}: {:?}", Self::class_name(), e),
-                Err(e) => error!("enqueue_async task panicked for {}: {:?}", Self::class_name(), e),
+                Err(e) => error!(
+                    "enqueue_async task panicked for {}: {:?}",
+                    Self::class_name(),
+                    e
+                ),
             }
         });
         Ok(())

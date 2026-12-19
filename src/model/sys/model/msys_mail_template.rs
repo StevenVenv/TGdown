@@ -3,7 +3,10 @@ pub use super::entity::sys_mail_template::{self, ActiveModel, Model as SysMailTe
 use crate::model::prelude::*;
 
 impl SysMailTemplateModel {
-    pub async fn list(arg: PageParams, search: MailTemplateSearch) -> Result<ListData<MailTemplateRes>> {
+    pub async fn list(
+        arg: PageParams,
+        search: MailTemplateSearch,
+    ) -> Result<ListData<MailTemplateRes>> {
         let page_num = arg.page_num.unwrap_or(1);
         let page_per_size = arg.page_size.unwrap_or(10);
         let db = DB().await;
@@ -95,9 +98,7 @@ impl SysMailTemplateModel {
 
     pub async fn delete_by_id(id: i64) -> Result<()> {
         let db = DB().await;
-        sys_mail_template::Entity::delete_by_id(id)
-            .exec(db)
-            .await?;
+        sys_mail_template::Entity::delete_by_id(id).exec(db).await?;
         Ok(())
     }
 

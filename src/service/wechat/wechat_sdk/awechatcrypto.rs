@@ -54,9 +54,7 @@ impl WechatCrypto {
     fn process_encoding_aes_key(key: &str) -> Result<String, String> {
         let mut processed_key = key.to_string();
 
-        processed_key = processed_key
-            .replace('-', "+")
-            .replace('_', "/");
+        processed_key = processed_key.replace('-', "+").replace('_', "/");
 
         match processed_key.len() {
             43 => {

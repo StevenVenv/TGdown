@@ -8,13 +8,13 @@ pub struct CaptchaImage {
     pub img: String,
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone,Validate)]
-pub struct  ClientInfo{
+#[derive(Debug, Serialize, Deserialize, Clone, Validate)]
+pub struct ClientInfo {
     pub client_id: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct CaptchaCacheInfo {
-     pub client_id: String,
-     pub cache_text:String 
+    pub client_id: String,
+    pub cache_text: String,
 }

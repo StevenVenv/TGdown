@@ -17,7 +17,7 @@ pub struct UserRId {
     pub ruid: i64,
 }
 
-pub async fn test(VJson(_arg): VJson<UserId>) -> impl IntoResponse { 
+pub async fn test(VJson(_arg): VJson<UserId>) -> impl IntoResponse {
     let st = UserRId { ruid: 1555 };
     ApiResponse::ok(st)
 }

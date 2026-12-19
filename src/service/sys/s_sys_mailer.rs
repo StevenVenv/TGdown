@@ -5,8 +5,8 @@ use crate::model::sys::model::msys_mail_template::{
 };
 use crate::service::prelude::*;
 use crate::worker::mailer::template::render_from_db;
-use crate::worker::mailer::MailerWorker;
 use crate::worker::mailer::Email;
+use crate::worker::mailer::MailerWorker;
 use crate::worker::AppWorker;
 use serde::Deserialize;
 use validator::Validate;
@@ -103,7 +103,12 @@ pub async fn send_email(uinfo: UserInfo, VJson(arg): VJson<SendEmailReq>) -> imp
         Ok(_) => ApiResponse::ok_with_msg(serde_json::json!({}), "邮件已加入发送队列"),
         Err(e) => {
             // 加入队列失败，更新日志为 failed
-            let _ = SysMailLogModel::update_status(log_id, "failed", Some(format!("邮件发送失败: {}", e))).await;
+            let _ = SysMailLogModel::update_status(
+                log_id,
+                "failed",
+                Some(format!("邮件发送失败: {}", e)),
+            )
+            .await;
             ApiResponse::internal_server_error(format!("邮件发送失败: {}", e))
         }
     }
@@ -132,7 +137,9 @@ pub async fn send_template_email(
             .await
             {
                 Ok(id) => id,
-                Err(e) => return ApiResponse::internal_server_error(format!("记录邮件日志失败: {}", e)),
+                Err(e) => {
+                    return ApiResponse::internal_server_error(format!("记录邮件日志失败: {}", e))
+                }
             };
 
             let email = Email {
@@ -148,7 +155,12 @@ pub async fn send_template_email(
             match MailerWorker::enqueue_sync(email).await {
                 Ok(_) => ApiResponse::ok_with_msg(serde_json::json!({}), "模板邮件已加入发送队列"),
                 Err(e) => {
-                    let _ = SysMailLogModel::update_status(log_id, "failed", Some(format!("模板邮件发送失败: {}", e))).await;
+                    let _ = SysMailLogModel::update_status(
+                        log_id,
+                        "failed",
+                        Some(format!("模板邮件发送失败: {}", e)),
+                    )
+                    .await;
                     ApiResponse::internal_server_error(format!("模板邮件发送失败: {}", e))
                 }
             }

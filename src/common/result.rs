@@ -96,7 +96,6 @@ impl ApiResponse<EmptyData> {
         (status, api_response).into_response()
     }
 
-
     // 未授权 (401)
     pub fn unauthorized(message: impl Into<String>) -> Response {
         Self::error_response(StatusCode::UNAUTHORIZED, message.into())

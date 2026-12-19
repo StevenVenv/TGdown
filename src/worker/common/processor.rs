@@ -1,13 +1,13 @@
 use super::Result;
 use super::{periodic::PeriodicJob, Job, Scheduled, UnitOfWork, Worker, WorkerRef};
 use crate::cache::CacheManager;
+use chrono::{DateTime, Duration, Utc};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use tokio::select;
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, error};
-use chrono::{DateTime, Duration, Utc};
 #[derive(Clone, Eq, PartialEq, Debug)]
 pub enum WorkFetcher {
     NoWorkFound,
@@ -42,7 +42,11 @@ impl Processor {
         let response: Option<(String, String)> = cache.brpop(self.queues.clone(), 2).await?;
 
         if let Some((queue, job_raw)) = response {
-            debug!("Got job from queue {}: {}", queue, &job_raw[..job_raw.len().min(200)]);
+            debug!(
+                "Got job from queue {}: {}",
+                queue,
+                &job_raw[..job_raw.len().min(200)]
+            );
             let job: Job = serde_json::from_str(&job_raw)?;
             return Ok(Some(UnitOfWork { queue, job }));
         }
@@ -75,10 +79,8 @@ impl Processor {
         if let Some(worker) = self.workers.get_mut(&work.job.class) {
             let worker = worker.clone();
             match worker.call(work.job.args.clone()).await {
-                Ok(_) => {
-                  
-                }
-                Err(err) => { 
+                Ok(_) => {}
+                Err(err) => {
                     let mut job = work.job.clone();
                     job.error_message = Some(format!("{:?}", err));
                     let retry_count = job.retry_count.unwrap_or(0) + 1;
@@ -88,7 +90,7 @@ impl Processor {
                         job.failed_at = Some(Utc::now().timestamp() as f64);
                     }
                     job.retry_count = Some(retry_count);
- 
+
                     let max = worker.max_retries();
                     if retry_count > max {
                         error!({
@@ -98,14 +100,13 @@ impl Processor {
                         "jid"    = &job.jid,
                         "err"    = &job.error_message
                     }, "Max retries exceeded, will not reschedule job");
-               
-                    } else { 
+                    } else {
                         let at = Self::calc_next_retry_at(retry_count);
                         Self::schedule_retry(&job, at).await?;
                     }
                 }
             }
-        } else { 
+        } else {
             error!({
             "status" = "fail",
             "class"  = &work.job.class,
@@ -123,7 +124,7 @@ impl Processor {
         let delay_secs = delay_secs.min(3600);
         Utc::now() + Duration::seconds(delay_secs)
     }
- 
+
     async fn schedule_retry(job: &Job, at: DateTime<Utc>) -> Result<()> {
         let cache = CacheManager::instance().await;
         let payload = serde_json::to_string(job)?;

@@ -64,7 +64,12 @@ impl WxAccountsModel {
             .paginate(db, page_per_size);
         let total_pages = paginator.num_pages().await?;
         let list = paginator.fetch_page(page_num - 1).await?;
-        Ok(ListData { list, total, total_pages, page_num })
+        Ok(ListData {
+            list,
+            total,
+            total_pages,
+            page_num,
+        })
     }
     pub async fn add(arg: WxAccountsAdd) -> Result<String> {
         let db = DB().await;
@@ -85,10 +90,13 @@ impl WxAccountsModel {
             token: Set(arg.token),
             encoding_aes_key: Set(arg.encoding_aes_key),
             created_at: Set(arg.created_at),
-            updated_at: Set(arg.updated_at)
+            updated_at: Set(arg.updated_at),
         };
         let result = wx_accounts::Entity::insert(model).exec(db).await?;
-        Ok(format!("Successfully added record with id: {}", result.last_insert_id))
+        Ok(format!(
+            "Successfully added record with id: {}",
+            result.last_insert_id
+        ))
     }
     pub async fn edit(arg: WxAccountsEdit) -> Result<String> {
         let db = DB().await;

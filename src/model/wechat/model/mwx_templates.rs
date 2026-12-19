@@ -45,7 +45,12 @@ impl WxTemplatesModel {
             .paginate(db, page_per_size);
         let total_pages = paginator.num_pages().await?;
         let list = paginator.fetch_page(page_num - 1).await?;
-        Ok(ListData { list, total, total_pages, page_num })
+        Ok(ListData {
+            list,
+            total,
+            total_pages,
+            page_num,
+        })
     }
     pub async fn add(arg: WxTemplatesAdd) -> Result<String> {
         let db = DB().await;
@@ -61,10 +66,13 @@ impl WxTemplatesModel {
             template_type: Set(arg.template_type),
             status: Set(arg.status),
             created_at: Set(arg.created_at),
-            updated_at: Set(arg.updated_at)
+            updated_at: Set(arg.updated_at),
         };
         let result = wx_templates::Entity::insert(model).exec(db).await?;
-        Ok(format!("Successfully added record with id: {}", result.last_insert_id))
+        Ok(format!(
+            "Successfully added record with id: {}",
+            result.last_insert_id
+        ))
     }
     pub async fn edit(arg: WxTemplatesEdit) -> Result<String> {
         let db = DB().await;

@@ -16,7 +16,7 @@ pub struct RoleAddReq {
 }
 
 //菜单
-#[derive(Deserialize, Validate, Serialize,Debug)]
+#[derive(Deserialize, Validate, Serialize, Debug)]
 pub struct RoleEditReq {
     #[serde(with = "i64_to_string")]
     pub role_id: i64,
@@ -72,5 +72,5 @@ pub struct RoleResp {
 #[derive(Debug, Deserialize, Serialize, FromQueryResult, Clone, Default)]
 pub struct RoleDeptResp {
     #[serde(with = "i64_to_string")]
-    pub dept_id: i64
+    pub dept_id: i64,
 }

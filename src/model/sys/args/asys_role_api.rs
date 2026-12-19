@@ -1,6 +1,6 @@
 use crate::model::prelude::*;
 
-#[derive(Debug, Deserialize, Serialize, Clone,FromQueryResult)]
+#[derive(Debug, Deserialize, Serialize, Clone, FromQueryResult)]
 pub struct RoleApiInfo {
     #[serde(with = "i64_to_string")]
     pub role_id: i64,
@@ -14,7 +14,7 @@ pub struct RoleApiCheckInfo {
     #[serde(with = "i64_to_string")]
     pub role_id: i64,
     pub api: String,
-    pub method: String
+    pub method: String,
 }
 #[derive(Debug, Deserialize, Serialize, Clone, Validate)]
 pub struct RoleApiAdd {
@@ -33,11 +33,8 @@ pub struct RoleApiSearch {
     pub apiname: Option<String>,
 }
 
-
- 
-
 #[derive(Debug, Deserialize, Serialize, Validate)]
-pub struct RoleApiPermissions { 
+pub struct RoleApiPermissions {
     pub permissions: Vec<String>,
 }
 //返回权限
@@ -45,11 +42,10 @@ pub struct RoleApiPermissions {
 #[derive(Debug, Deserialize, Serialize, Validate)]
 pub struct RoleApiTransferReq {
     #[serde(with = "i64_to_string")]
-    pub role_id: i64
+    pub role_id: i64,
 }
 
-
-#[derive(Debug, Deserialize, Serialize, Clone,FromQueryResult)]
+#[derive(Debug, Deserialize, Serialize, Clone, FromQueryResult)]
 pub struct RoleApiTransferInfo {
     #[serde(with = "i64_to_string")]
     pub role_id: i64,
@@ -64,5 +60,5 @@ pub struct RoleApiTransferListIdReq {
     #[serde(with = "i64_to_string")]
     pub role_id: i64,
     #[serde(with = "veci64_to_vecstring")]
-    pub api_ids:Vec< i64>
+    pub api_ids: Vec<i64>,
 }

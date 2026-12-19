@@ -13,8 +13,9 @@ pub struct UserSearch {
 pub struct LoginParams {
     pub username: String,
     pub password: String,
-    #[serde(with = "i64_to_string")]
-    pub captchaid: i64,
+    /// 验证码关闭时前端可能不传或传空字符串，故为可选
+    #[serde(default, with = "i64_to_string_opt")]
+    pub captchaid: Option<i64>,
     pub client_id: String,
     pub captcha: String,
     pub email: Option<String>,

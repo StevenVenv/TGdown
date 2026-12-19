@@ -3,6 +3,13 @@ use crate::service::prelude::*;
 use captcha_rust::Captcha;
 use image::{DynamicImage, ImageBuffer};
 pub async fn get_captcha(VQuery(arg): VQuery<ClientInfo>) -> impl IntoResponse {
+    if !APPCOFIG.system.captcha_enable {
+        return ApiResponse::ok(CaptchaImage {
+            captcha_on_off: false,
+            uuid: 0,
+            img: String::new(),
+        });
+    }
     let res: CaptchaImage = gen_captcha(arg).await;
     ApiResponse::ok(res)
 }
@@ -10,7 +17,7 @@ pub async fn get_captcha(VQuery(arg): VQuery<ClientInfo>) -> impl IntoResponse {
 async fn gen_captcha(arg: ClientInfo) -> CaptchaImage {
     let captcha = Captcha::new(5, 130, 40);
 
-    let cacheinfo=CaptchaCacheInfo {
+    let cacheinfo = CaptchaCacheInfo {
         client_id: arg.client_id,
         cache_text: captcha.text.clone(),
     };
@@ -21,7 +28,7 @@ async fn gen_captcha(arg: ClientInfo) -> CaptchaImage {
         .await;
     info!("获取验证码:{}", captcha.text);
     CaptchaImage {
-        captcha_on_off: true,
+        captcha_on_off: APPCOFIG.system.captcha_enable,
         uuid,
         img: captcha.base_img,
     }

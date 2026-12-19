@@ -1,7 +1,8 @@
 pub mod sys_controll;
 pub mod test;
-pub mod wechat;
+pub mod tg;
 pub mod web_path;
+pub mod wechat;
 use crate::worker::invokefunction::{InvokeFunctionMsg, InvokeFunctionWorker};
 use crate::worker::AppWorker;
 use axum::Router;
@@ -13,6 +14,7 @@ impl WebApi {
         let mut webpath = WebPath::new();
 
         webpath = webpath.merge(sys_controll::router_sys());
+        webpath = webpath.merge(tg::router_tg());
         webpath = webpath.merge(test::router_test());
         webpath = webpath.merge(wechat::router_wechat());
 
@@ -39,6 +41,7 @@ impl WebApi {
     pub fn white_routers() -> Router {
         Router::new()
             .merge(sys_controll::white_sys())
+            .merge(tg::white_tg())
             .merge(test::white_test())
             .merge(wechat::white_wechat())
     }

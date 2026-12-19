@@ -22,5 +22,3 @@ where
     }
 }
 axum_core::__impl_deref!(VQuery);
-
-

@@ -1,4 +1,5 @@
 use futures::future::join_all;
+use parking_lot::Mutex;
 use rand::{
     distr::{weighted::WeightedIndex, Distribution},
     rng,
@@ -10,12 +11,9 @@ use sea_orm::{
 };
 use std::{
     collections::{HashMap, HashSet},
-    sync::{
-        atomic::{AtomicUsize, Ordering},
-    },
+    sync::atomic::{AtomicUsize, Ordering},
     time::{Duration, Instant},
 };
-use parking_lot::Mutex;
 use tokio::sync::OnceCell;
 
 use crate::config::{

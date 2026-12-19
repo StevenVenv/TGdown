@@ -47,7 +47,12 @@ impl WxPayRefundsModel {
             .paginate(db, page_per_size);
         let total_pages = paginator.num_pages().await?;
         let list = paginator.fetch_page(page_num - 1).await?;
-        Ok(ListData { list, total, total_pages, page_num })
+        Ok(ListData {
+            list,
+            total,
+            total_pages,
+            page_num,
+        })
     }
     pub async fn add(arg: WxPayRefundsAddReq) -> Result<String> {
         let db = DB().await;

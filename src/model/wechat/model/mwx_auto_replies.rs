@@ -51,7 +51,12 @@ impl WxAutoRepliesModel {
             .paginate(db, page_per_size);
         let total_pages = paginator.num_pages().await?;
         let list = paginator.fetch_page(page_num - 1).await?;
-        Ok(ListData { list, total, total_pages, page_num })
+        Ok(ListData {
+            list,
+            total,
+            total_pages,
+            page_num,
+        })
     }
 
     /// 根据 account_id 查找所有启用的自动回复规则（按优先级降序）
@@ -88,10 +93,13 @@ impl WxAutoRepliesModel {
             status: Set(arg.status),
             priority: Set(arg.priority),
             created_at: Set(arg.created_at),
-            updated_at: Set(arg.updated_at)
+            updated_at: Set(arg.updated_at),
         };
         let result = wx_auto_replies::Entity::insert(model).exec(db).await?;
-        Ok(format!("Successfully added record with id: {}", result.last_insert_id))
+        Ok(format!(
+            "Successfully added record with id: {}",
+            result.last_insert_id
+        ))
     }
     pub async fn edit(arg: WxAutoRepliesEdit) -> Result<String> {
         let db = DB().await;
@@ -124,7 +132,9 @@ impl WxAutoRepliesModel {
     }
     pub async fn del(arg: WxAutoRepliesDel) -> Result<String> {
         let db = DB().await;
-        let result = wx_auto_replies::Entity::delete_by_id(arg.id).exec(db).await?;
+        let result = wx_auto_replies::Entity::delete_by_id(arg.id)
+            .exec(db)
+            .await?;
         if result.rows_affected > 0 {
             Ok("Success".to_string())
         } else {

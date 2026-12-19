@@ -1,0 +1,228 @@
+use super::login_pool;
+use super::login_pool::Phase;
+use super::tg_groups;
+use super::tg_login;
+use crate::common::error::{Error, Result};
+use crate::model::prelude::*;
+use crate::model::tg::model::mtg_account::TgAccountModel;
+use crate::service::prelude::*;
+use serde::Deserialize;
+use validator::Validate;
+
+/// 登录请求参数
+#[derive(Debug, Clone, Deserialize, Validate)]
+pub struct TgLoginParams {
+    #[serde(with = "i64_to_string")]
+    pub id: i64,
+    /// 登录方式：phone / qr / session / password
+    #[validate(length(min = 1))]
+    pub method: String,
+    pub phone: Option<String>,
+    pub code: Option<String>,
+    pub password: Option<String>,
+    pub qr_token: Option<String>,
+    pub session_data: Option<String>,
+}
+
+/// 登录结果
+#[derive(Default, serde::Serialize)]
+pub struct TgLoginResult {
+    /// need_code | need_password | need_qr | success
+    pub step: String,
+    pub message: String,
+    pub qr_url: Option<String>,
+    pub qr_token: Option<String>,
+    pub expires_in: Option<i32>,
+    pub hint: Option<String>,
+    pub username: Option<String>,
+    pub user_id: Option<i64>,
+}
+
+/// 执行登录流程
+pub async fn login(VJson(arg): VJson<TgLoginParams>) -> impl IntoResponse {
+    let r = login_impl(arg).await;
+    ApiResponse::from_result(r)
+}
+
+async fn login_impl(arg: TgLoginParams) -> Result<TgLoginResult> {
+    arg.validate()
+        .map_err(|e| Error::Message(format!("参数校验失败: {e}")))?;
+
+    let cfg = TgAccountModel::get_login_config(arg.id).await?;
+
+    let entry = login_pool::get_or_create(arg.id, cfg.api_id, &cfg.session_path).await?;
+    let mut sess = entry.lock().await;
+    sess.expire_pending();
+    if matches!(sess.phase, Phase::Authorized { .. })
+        && !tg_groups::is_logged_in(&sess.client).await?
+    {
+        sess.set_phase(Phase::Idle);
+    }
+    // Explicitly starting a new phone or QR flow must discard pending tokens from
+    // the other method (the UI can switch tabs without recreating this server session).
+    let starts_new_flow = (arg.method == "phone" && arg.code.is_none())
+        || (arg.method == "qr" && arg.qr_token.is_none());
+    if starts_new_flow {
+        sess.reset_pending_auth();
+    }
+    if !matches!(sess.phase, Phase::Authorized { .. }) {
+        sess.touch();
+        match arg.method.as_str() {
+            "phone" => {
+                let starts_phone_login = arg.code.is_none();
+                if let Err(error) = sess
+                    .phone(arg.phone.as_deref(), arg.code.as_deref(), &cfg.api_hash)
+                    .await
+                {
+                    return Err(error);
+                }
+                if starts_phone_login {
+                    if let Some(phone) = arg
+                        .phone
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        TgAccountModel::update_phone(arg.id, phone).await?;
+                    }
+                }
+            }
+            "password" => {
+                sess.password(arg.password.as_deref().unwrap_or_default())
+                    .await?
+            }
+            "qr" => {
+                sess.qr(arg.qr_token.as_deref(), cfg.api_id, &cfg.api_hash)
+                    .await?
+            }
+            // ---------- Session 文件导入 ----------
+            "session" => {
+                return Err(Error::Message(
+                    "外部 session 文件无法直接导入，请使用二维码或手机号登录".into(),
+                ));
+            }
+
+            _ => return Err(Error::Message("不支持的登录方式".into())),
+        }
+    }
+    match &sess.phase {
+        Phase::Idle => Err(Error::Message("请重新登录".into())),
+        Phase::Code(_) => Ok(TgLoginResult {
+            step: "need_code".into(),
+            message: "验证码已发送，请查看 Telegram 官方服务通知".into(),
+            ..Default::default()
+        }),
+        Phase::Password(token) => Ok(TgLoginResult {
+            step: "need_password".into(),
+            message: "请输入 Telegram 两步验证密码".into(),
+            hint: token.hint().map(str::to_owned),
+            ..Default::default()
+        }),
+        Phase::Qr { token, expires } => Ok(TgLoginResult {
+            step: "need_qr".into(),
+            message: "请在 Telegram 手机端确认登录".into(),
+            qr_url: Some(format!("tg://login?token={token}")),
+            qr_token: Some(token.clone()),
+            expires_in: Some(tg_login::remaining_seconds(*expires)),
+            ..Default::default()
+        }),
+        Phase::Authorized { user_id, username } => {
+            TgAccountModel::mark_login_success(arg.id, &sess.session_path, username).await?;
+            Ok(TgLoginResult {
+                step: "success".into(),
+                message: format!(
+                    "登录成功，当前账号：{}",
+                    if username.is_empty() {
+                        user_id.to_string()
+                    } else {
+                        username.clone()
+                    }
+                ),
+                username: Some(username.clone()),
+                user_id: Some(*user_id),
+                ..Default::default()
+            })
+        }
+    }
+}
+/// 解码前端上传的 session 文件内容（base64 → 字节）
+pub fn decode_session_blob(data: &str) -> Result<Vec<u8>> {
+    use base64::Engine;
+    let cleaned: String = data.chars().filter(|c| !c.is_whitespace()).collect();
+    base64::engine::general_purpose::STANDARD
+        .decode(cleaned)
+        .map_err(|e| Error::Message(format!("session 文件不是有效的 base64 编码: {e}")))
+}
+
+/// 列出已加入的群组与频道
+pub async fn groups(VQuery(arg): VQuery<super::tg_groups::GroupQuery>) -> impl IntoResponse {
+    let r = groups_impl(arg.id).await;
+    ApiResponse::from_result(r)
+}
+
+/// 获取当前已登录 TG 账号的资料和头像。
+pub async fn profile(VQuery(arg): VQuery<super::tg_groups::GroupQuery>) -> impl IntoResponse {
+    let result = async {
+        let cfg = TgAccountModel::get_login_config(arg.id).await?;
+        let entry = login_pool::get_or_create(arg.id, cfg.api_id, &cfg.session_path).await?;
+        let sess = entry.lock().await;
+        if !tg_groups::is_logged_in(&sess.client).await? {
+            return Err(Error::Message("该账号尚未登录，请先完成登录".into()));
+        }
+        tg_groups::profile(&sess.client).await
+    }
+    .await;
+    ApiResponse::from_result(result)
+}
+
+#[derive(Debug, Clone, Deserialize, validator::Validate)]
+pub struct GroupAvatarQuery {
+    #[serde(with = "i64_to_string")]
+    pub id: i64,
+    #[serde(with = "i64_to_string")]
+    pub peer_id: i64,
+    #[validate(length(min = 1, max = 16))]
+    pub chat_type: String,
+}
+
+/// 获取群组/频道头像（缺少头像时返回 null）。
+pub async fn group_avatar(VQuery(arg): VQuery<GroupAvatarQuery>) -> impl IntoResponse {
+    let result = async {
+        let cfg = TgAccountModel::get_login_config(arg.id).await?;
+        let entry = login_pool::get_or_create(arg.id, cfg.api_id, &cfg.session_path).await?;
+        let mut sess = entry.lock().await;
+        sess.expire_pending();
+        if !tg_groups::is_logged_in(&sess.client).await? {
+            return Err(Error::Message("该账号尚未登录，请先完成登录".into()));
+        }
+        let peer = sess
+            .group_peers
+            .get(&(arg.peer_id, arg.chat_type.clone()))
+            .cloned()
+            .ok_or_else(|| Error::Message("群组列表已刷新，请重新加载头像".into()))?;
+        let client = sess.client.clone();
+        let avatar_gate = sess.avatar_gate.clone();
+        drop(sess);
+        let _permit = avatar_gate
+            .acquire_owned()
+            .await
+            .map_err(|_| Error::Message("头像下载队列已关闭，请刷新群组列表".into()))?;
+        tg_groups::group_avatar_from_peer(&client, &peer).await
+    }
+    .await;
+    ApiResponse::from_result(result)
+}
+
+async fn groups_impl(id: i64) -> Result<Vec<super::tg_groups::TgChatItem>> {
+    let cfg = TgAccountModel::get_login_config(id).await?;
+    let entry = login_pool::get_or_create(id, cfg.api_id, &cfg.session_path).await?;
+    let mut sess = entry.lock().await;
+    sess.expire_pending();
+
+    if !tg_groups::is_logged_in(&sess.client).await? {
+        return Err(Error::Message("该账号尚未登录，请先完成登录".into()));
+    }
+    let (items, peers) = tg_groups::list_joined_with_peers(&sess.client).await?;
+    sess.group_peers = peers;
+    Ok(items)
+}

@@ -62,7 +62,7 @@ pub struct Claims {
     pub username: String,
     pub exp: i64,
 }
- 
+
 impl<S> FromRequestParts<S> for UserInfo
 where
     S: Send + Sync,
@@ -96,15 +96,15 @@ where
                 }
             },
         };
-        let claims: Claims = token_data.claims; 
-        let userinfo = s_sys_user::get_user_info(claims.uid).await; 
+        let claims: Claims = token_data.claims;
+        let userinfo = s_sys_user::get_user_info(claims.uid).await;
         let userinfo = match userinfo {
             Ok(user) => user,
             Err(err) => {
                 tracing::info!("AuthError:{:?}", err);
                 return Err(AuthError::NoneRole);
             }
-        }; 
+        };
         let user = UserInfo {
             username: claims.username,
             uid: claims.uid,

@@ -10,7 +10,7 @@ use validator::Validate;
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct VJson<T>(pub T);
- 
+
 impl<T, S> FromRequest<S> for VJson<T>
 where
     T: DeserializeOwned + Validate,
@@ -46,7 +46,7 @@ impl IntoResponse for ServerError {
     fn into_response(self) -> Response {
         match self {
             ServerError::ValidationError(e) => {
-                tracing::error!("{:?}", e); 
+                tracing::error!("{:?}", e);
                 ApiResponse::bad_request(e.to_string())
             }
             ServerError::AxumJsonRejection(e) => {

@@ -1,3 +1,3 @@
+pub mod args;
 pub mod entity;
 pub mod model;
-pub mod args;

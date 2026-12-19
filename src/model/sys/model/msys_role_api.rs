@@ -1,7 +1,7 @@
 pub use super::args::asys_role_api::*;
+use super::entity::sys_api_permission;
 pub use super::entity::sys_role_api::{self, ActiveModel, Model as SysRoleApiModel};
 use super::msys_api_permission::SysApiPermissionModel;
-use super::entity::sys_api_permission;
 use crate::model::prelude::*;
 
 impl SysRoleApiModel {
@@ -93,12 +93,16 @@ impl SysRoleApiModel {
         let permissions = if APPCOFIG.system.super_role.contains(&role_id) {
             // 超级管理员：返回所有已注册的API权限
             let list = sys_api_permission::Entity::find().all(db).await?;
-            list.iter().map(|x| x.api.to_string()).collect::<Vec<String>>()
+            list.iter()
+                .map(|x| x.api.to_string())
+                .collect::<Vec<String>>()
         } else {
             let mut rmodel = sys_role_api::Entity::find();
             rmodel = rmodel.filter(sys_role_api::Column::RoleId.eq(role_id));
             let list = rmodel.all(db).await?;
-            list.iter().map(|x| x.api.to_string()).collect::<Vec<String>>()
+            list.iter()
+                .map(|x| x.api.to_string())
+                .collect::<Vec<String>>()
         };
         Ok(permissions)
     }
@@ -131,7 +135,7 @@ impl SysRoleApiModel {
                     api: Set(sysapimodel.api),
                     api_id: Set(sysapimodel.id),
                     method: Set(sysapimodel.method),
-                    apiname:Set(sysapimodel.apiname),
+                    apiname: Set(sysapimodel.apiname),
                     sort: Set((index + 1) as i32),
                 };
                 let _ = amodel.insert(db).await.unwrap();

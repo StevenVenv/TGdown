@@ -7,7 +7,12 @@ pub struct Migration;
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         let table = table_auto(SysJob::Table)
-            .col(string(SysJob::JobId).primary_key().unique_key().char_len(32))
+            .col(
+                string(SysJob::JobId)
+                    .primary_key()
+                    .unique_key()
+                    .char_len(32),
+            )
             .col(string(SysJob::TaskID).char_len(32))
             .col(integer(SysJob::TaskCount))
             .col(integer(SysJob::RunCount))
@@ -27,7 +32,12 @@ impl MigrationTrait for Migration {
         manager.create_table(table).await?;
 
         let table = table_auto(SysJobLog::Table)
-            .col(string(SysJobLog::Id).primary_key().unique_key().char_len(32))
+            .col(
+                string(SysJobLog::Id)
+                    .primary_key()
+                    .unique_key()
+                    .char_len(32),
+            )
             .col(string(SysJobLog::JobId).char_len(32))
             .col(string(SysJobLog::LotId).char_len(32))
             .col(integer(SysJobLog::LotOrder))

@@ -391,7 +391,8 @@ pub const TEMPLATE_API_ROUTE_FN: &str = r#"fn {{ module_name }}_{{ entity_mod_na
 "#;
 
 /// API nest 路由片段
-pub const TEMPLATE_API_NEST: &str = r#"            .nest("/{{ entity_mod_name }}", {{ module_name }}_{{ entity_mod_name }}())"#;
+pub const TEMPLATE_API_NEST: &str =
+    r#"            .nest("/{{ entity_mod_name }}", {{ module_name }}_{{ entity_mod_name }}())"#;
 
 /// model/mod.rs 片段
 pub const TEMPLATE_MODEL_MOD: &str = r#"pub mod {{ model_file_name }};

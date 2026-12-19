@@ -50,14 +50,14 @@ pub async fn generate(VJson(arg): VJson<CodeGenRequest>) -> impl IntoResponse {
 
     let entity = parser::parse_entity_content(&content, &arg.table_name, &arg.module_name);
 
-    
-
-    let result = match generator::generate_code(&entity, arg.field_config.as_deref(), arg.enable_data_scope) {
-        Ok(r) => r,
-        Err(e) => {
-            return ApiResponse::internal_server_error(format!("代码生成失败: {}", e));
-        }
-    };
+    let result =
+        match generator::generate_code(&entity, arg.field_config.as_deref(), arg.enable_data_scope)
+        {
+            Ok(r) => r,
+            Err(e) => {
+                return ApiResponse::internal_server_error(format!("代码生成失败: {}", e));
+            }
+        };
 
     ApiResponse::ok(result)
 }
@@ -82,9 +82,7 @@ pub async fn save_config(VJson(arg): VJson<SaveFieldConfigRequest>) -> impl Into
 }
 
 /// 加载字段配置
-pub async fn load_config(
-    Query(params): Query<HashMap<String, String>>,
-) -> impl IntoResponse {
+pub async fn load_config(Query(params): Query<HashMap<String, String>>) -> impl IntoResponse {
     let module_name = params.get("module_name").cloned().unwrap_or_default();
     let table_name = params.get("table_name").cloned().unwrap_or_default();
     if module_name.is_empty() || table_name.is_empty() {
@@ -92,12 +90,10 @@ pub async fn load_config(
     }
 
     match SysCodegenConfigModel::get_config(&module_name, &table_name).await {
-        Ok(Some(config_json)) => {
-            match serde_json::from_str::<Vec<FieldConfig>>(&config_json) {
-                Ok(configs) => ApiResponse::ok(configs),
-                Err(e) => ApiResponse::internal_server_error(format!("反序列化配置失败: {}", e)),
-            }
-        }
+        Ok(Some(config_json)) => match serde_json::from_str::<Vec<FieldConfig>>(&config_json) {
+            Ok(configs) => ApiResponse::ok(configs),
+            Err(e) => ApiResponse::internal_server_error(format!("反序列化配置失败: {}", e)),
+        },
         Ok(None) => ApiResponse::ok(Vec::<FieldConfig>::new()),
         Err(e) => ApiResponse::internal_server_error(format!("加载配置失败: {}", e)),
     }

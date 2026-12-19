@@ -3,7 +3,10 @@ use crate::worker::AppWorker;
 use tracing::trace;
 
 use super::common::Processor;
-use super::{InvokeFunctionWorker, JobWorker, LoginInfoWorker, MailerWorker, RequestUrlWorker, WxImageDownloadWorker};
+use super::{
+    InvokeFunctionWorker, JobWorker, LoginInfoWorker, MailerWorker, RequestUrlWorker,
+    WxImageDownloadWorker,
+};
 
 pub const DEFAULT_QUEUES: &[&str] = &["default", "mailer", "logininfo"];
 
@@ -15,10 +18,7 @@ async fn init_process() -> Processor {
         queues = ?queues,
         "registering queues (merged config and default)"
     );
-    Processor::new(
-        queues,
-        num_workers,
-    )
+    Processor::new(queues, num_workers)
 }
 
 pub fn get_queues(config_queues: &Option<Vec<String>>) -> Vec<String> {

@@ -1,19 +1,21 @@
 use super::wechat_sdk::wechatclient::WeChatClient;
-use crate::model::wechat::args::awx_messages::{WxConversationQuery, WxMessageReply, WxMessageStreamQuery};
+use crate::model::wechat::args::awx_messages::{
+    WxConversationQuery, WxMessageReply, WxMessageStreamQuery,
+};
 use crate::model::wechat::model::mwx_accounts::WxAccountsModel;
 use crate::model::wechat::model::mwx_messages::{
-    WxMessagesAdd, WxMessagesEdit, WxMessagesModel, WxMessagesSearch, WxMessagesDel,
+    WxMessagesAdd, WxMessagesDel, WxMessagesEdit, WxMessagesModel, WxMessagesSearch,
 };
 use crate::service::prelude::*;
-use axum::response::sse::{Event, Sse};
-use chrono::Utc;
-use futures::stream::{self, Stream};
-use std::time::Duration;
 use axum::body::Body;
 use axum::extract::Query;
-use axum::http::{HeaderMap, HeaderValue, header};
+use axum::http::{header, HeaderMap, HeaderValue};
+use axum::response::sse::{Event, Sse};
 use axum::response::IntoResponse;
+use chrono::Utc;
+use futures::stream::{self, Stream};
 use std::collections::HashMap;
+use std::time::Duration;
 
 /// SSE: 实时消息流
 pub async fn message_stream(
@@ -29,8 +31,8 @@ pub async fn message_stream(
             let db = DB().await;
 
             // 查新消息
-            use sea_orm::{EntityTrait, QueryOrder};
             use crate::model::wechat::entity::wx_messages;
+            use sea_orm::{EntityTrait, QueryOrder};
             let msgs = wx_messages::Entity::find()
                 .filter(wx_messages::Column::AccountId.eq(aid))
                 .filter(wx_messages::Column::Id.gt(lid))
@@ -49,9 +51,7 @@ pub async fn message_stream(
 
             let max_id = msgs.iter().map(|m| m.id).max().unwrap_or(lid);
             let json = serde_json::to_string(&msgs).unwrap_or_else(|_| "[]".to_string());
-            let event = Event::default()
-                .data(json)
-                .event("new_messages");
+            let event = Event::default().data(json).event("new_messages");
             Some((Ok(event), (aid, max_id, true)))
         },
     );
@@ -108,7 +108,9 @@ pub async fn reply_message(VJson(arg): VJson<WxMessageReply>) -> impl IntoRespon
                         Some(m) => m.clone(),
                         None => return ApiResponse::bad_request("图片消息素材ID不能为空"),
                     };
-                    client.send_custom_image_message(&arg.openid, &media_id).await
+                    client
+                        .send_custom_image_message(&arg.openid, &media_id)
+                        .await
                 }
                 "link" => {
                     let title = match &arg.title {
@@ -119,13 +121,15 @@ pub async fn reply_message(VJson(arg): VJson<WxMessageReply>) -> impl IntoRespon
                         Some(u) => u.clone(),
                         None => return ApiResponse::bad_request("链接消息URL不能为空"),
                     };
-                    client.send_custom_link_message(
-                        &arg.openid,
-                        &title,
-                        arg.description.as_deref().unwrap_or(""),
-                        &url,
-                        arg.thumb_url.as_deref().unwrap_or(""),
-                    ).await
+                    client
+                        .send_custom_link_message(
+                            &arg.openid,
+                            &title,
+                            arg.description.as_deref().unwrap_or(""),
+                            &url,
+                            arg.thumb_url.as_deref().unwrap_or(""),
+                        )
+                        .await
                 }
                 _ => return ApiResponse::bad_request("不支持的消息类型"),
             };
@@ -180,9 +184,7 @@ pub async fn proxy_image(Query(params): Query<HashMap<String, String>>) -> impl 
     };
 
     // 只允许代理微信图片域名，防止被滥用为开放代理
-    if !url.starts_with("http://mmbiz.qpic.cn/")
-        && !url.starts_with("https://mmbiz.qpic.cn/")
-    {
+    if !url.starts_with("http://mmbiz.qpic.cn/") && !url.starts_with("https://mmbiz.qpic.cn/") {
         return (
             axum::http::StatusCode::FORBIDDEN,
             [(header::CONTENT_TYPE, "text/plain")],
@@ -215,9 +217,19 @@ pub async fn proxy_image(Query(params): Query<HashMap<String, String>>) -> impl 
             };
 
             let mut headers = HeaderMap::new();
-            headers.insert(header::CONTENT_TYPE, HeaderValue::from_str(&content_type).unwrap_or(HeaderValue::from_static("image/jpeg")));
-            headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=86400"));
-            headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
+            headers.insert(
+                header::CONTENT_TYPE,
+                HeaderValue::from_str(&content_type)
+                    .unwrap_or(HeaderValue::from_static("image/jpeg")),
+            );
+            headers.insert(
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("public, max-age=86400"),
+            );
+            headers.insert(
+                header::ACCESS_CONTROL_ALLOW_ORIGIN,
+                HeaderValue::from_static("*"),
+            );
 
             (status, headers, Body::from(body)).into_response()
         }

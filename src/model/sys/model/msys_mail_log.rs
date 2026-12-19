@@ -80,7 +80,8 @@ impl SysMailLogModel {
 
     pub async fn update_status(id: i64, status: &str, error_message: Option<String>) -> Result<()> {
         let db = DB().await;
-        let model: Option<sys_mail_log::Model> = sys_mail_log::Entity::find_by_id(id).one(db).await?;
+        let model: Option<sys_mail_log::Model> =
+            sys_mail_log::Entity::find_by_id(id).one(db).await?;
         if let Some(m) = model {
             let mut active: sys_mail_log::ActiveModel = m.into();
             active.status = Set(status.to_string());

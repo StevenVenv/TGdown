@@ -37,7 +37,7 @@ pub async fn get_token(token_id: i64) -> Result<WhiteJwtRes> {
             Err("None".into())
         }
     }
-} 
+}
 pub async fn clear_user_info() -> Result<String> {
     SysWhiteJwtModel::clear_expire_user().await
 }

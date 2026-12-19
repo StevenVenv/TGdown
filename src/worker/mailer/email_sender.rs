@@ -1,9 +1,9 @@
 use super::Email;
 use crate::common::error::{Error, Result};
 use lettre::{
-    AsyncTransport, Message, Tokio1Executor, Transport,
     message::{Mailbox, MultiPart, SinglePart},
     transport::smtp::authentication::Credentials,
+    AsyncTransport, Message, Tokio1Executor, Transport,
 };
 use tracing::info;
 
@@ -109,9 +109,7 @@ impl EmailSender {
             from_mailbox
         };
 
-        let mut builder = Message::builder()
-            .from(from_mailbox)
-            .to(email.to.parse()?);
+        let mut builder = Message::builder().from(from_mailbox).to(email.to.parse()?);
 
         if let Some(reply_to) = &email.reply_to {
             builder = builder.reply_to(reply_to.parse()?);
@@ -126,18 +124,16 @@ impl EmailSender {
             })?;
 
         match &self.transport {
-            EmailTransport::Smtp(xp) => {
-                match xp.send(msg).await {
-                    Ok(_) => {
-                        info!("Email sent successfully!");
-                        Ok("sc".to_owned())
-                    }
-                    Err(e) => {
-                        tracing::error!(err.msg = %e, err.detail = ?e, "smtp_send_error");
-                        Err(Error::Message(format!("邮件发送失败: {}", e)))
-                    }
+            EmailTransport::Smtp(xp) => match xp.send(msg).await {
+                Ok(_) => {
+                    info!("Email sent successfully!");
+                    Ok("sc".to_owned())
                 }
-            }
+                Err(e) => {
+                    tracing::error!(err.msg = %e, err.detail = ?e, "smtp_send_error");
+                    Err(Error::Message(format!("邮件发送失败: {}", e)))
+                }
+            },
             EmailTransport::Test(xp) => {
                 xp.send(&msg).map_err(|e| {
                     tracing::error!(err.msg = %e, err.detail = ?e, "test_send_error");

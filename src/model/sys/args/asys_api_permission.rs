@@ -18,7 +18,7 @@ pub struct ApiPermissionAdd {
 #[derive(Debug, Deserialize, Serialize, Clone, Validate)]
 pub struct ApiPermissionEdit {
     #[serde(with = "i64_to_string")]
-    pub id: i64, 
+    pub id: i64,
     pub logcache: String,
     pub sort: i32,
     pub remark: Option<String>,

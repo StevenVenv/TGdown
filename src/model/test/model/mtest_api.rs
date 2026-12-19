@@ -82,11 +82,11 @@ impl TestApiModel {
 
     pub async fn db_index_test(arg: TestApiEdit) -> Result<String> {
         let dbread = DB_BY_INDEX(1).await;
-         let model = test_api::Entity::find()
+        let model = test_api::Entity::find()
             .filter(test_api::Column::Id.eq(arg.id))
             .one(dbread)
             .await?;
-         if let Some(model) = model {
+        if let Some(model) = model {
             let mut active_model: test_api::ActiveModel = model.into();
             active_model.age = Set(arg.age);
             active_model.name = Set(arg.name);
@@ -98,16 +98,16 @@ impl TestApiModel {
             Ok("Successfully updated record".to_string())
         } else {
             Err("Record not found".into())
-        } 
+        }
     }
 
-     pub async fn db_name_test(arg: TestApiEdit) -> Result<String> {
+    pub async fn db_name_test(arg: TestApiEdit) -> Result<String> {
         let dbread = DB_BY_NAME("").await;
-         let model = test_api::Entity::find()
+        let model = test_api::Entity::find()
             .filter(test_api::Column::Id.eq(arg.id))
             .one(dbread)
             .await?;
-         if let Some(model) = model {
+        if let Some(model) = model {
             let mut active_model: test_api::ActiveModel = model.into();
             active_model.age = Set(arg.age);
             active_model.name = Set(arg.name);
@@ -119,16 +119,16 @@ impl TestApiModel {
             Ok("Successfully updated record".to_string())
         } else {
             Err("Record not found".into())
-        } 
+        }
     }
 
     pub async fn db_read_write_test(arg: TestApiEdit) -> Result<String> {
         let dbread = DB_READ().await;
-         let model = test_api::Entity::find()
+        let model = test_api::Entity::find()
             .filter(test_api::Column::Id.eq(arg.id))
             .one(dbread)
             .await?;
-         if let Some(model) = model {
+        if let Some(model) = model {
             let mut active_model: test_api::ActiveModel = model.into();
             active_model.age = Set(arg.age);
             active_model.name = Set(arg.name);
@@ -140,26 +140,26 @@ impl TestApiModel {
             Ok("Successfully updated record".to_string())
         } else {
             Err("Record not found".into())
-        } 
+        }
     }
 
-     pub async fn db_auto_test(arg: TestApiEdit) -> Result<String> {
+    pub async fn db_auto_test(arg: TestApiEdit) -> Result<String> {
         let dbauto = DB_AUTO();
-         let model = test_api::Entity::find()
+        let model = test_api::Entity::find()
             .filter(test_api::Column::Id.eq(arg.id))
             .one(dbauto)
             .await?;
-         if let Some(model) = model {
+        if let Some(model) = model {
             let mut active_model: test_api::ActiveModel = model.into();
             active_model.age = Set(arg.age);
             active_model.name = Set(arg.name);
             active_model.email = Set(arg.email);
-            active_model.updated_at = Set(Local::now().naive_local()); 
+            active_model.updated_at = Set(Local::now().naive_local());
             let _ = active_model.update(dbauto).await?;
 
             Ok("Successfully updated record".to_string())
         } else {
             Err("Record not found".into())
-        } 
+        }
     }
 }

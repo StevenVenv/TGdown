@@ -1,11 +1,11 @@
 use super::wechat_sdk::{menu::amenu::*, wechatclient::WeChatClient};
+use crate::model::prelude::*;
 use crate::model::wechat::args::awx_menus::WxMenuAction;
 use crate::model::wechat::model::{
     mwx_accounts::WxAccountsModel,
     mwx_menus::{WxMenusAdd, WxMenusDel, WxMenusEdit, WxMenusModel, WxMenusSearch},
 };
-use crate::model::prelude::*;
-use crate::service::prelude::*; 
+use crate::service::prelude::*;
 use futures::future::BoxFuture;
 
 pub async fn list_tree(
@@ -95,23 +95,44 @@ pub async fn delete_remote_menu(VJson(arg): VJson<WxMenuAction>) -> impl IntoRes
 }
 
 /// 将数据库菜单构建为微信菜单格式
-fn build_custom_menu(menu_list: &[(i64, Option<i64>, String, String, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, i32, i8)]) -> CustomMenu {
+fn build_custom_menu(
+    menu_list: &[(
+        i64,
+        Option<i64>,
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        i32,
+        i8,
+    )],
+) -> CustomMenu {
     let mut buttons: Vec<MainMenuButton> = Vec::new();
-    
+
     // 找出顶级菜单（parent_id 为 None 或 0）
-    let top_menus: Vec<_> = menu_list.iter()
+    let top_menus: Vec<_> = menu_list
+        .iter()
         .filter(|m| m.1.is_none() || m.1 == Some(0))
         .collect();
-    
+
     for top in top_menus.iter() {
-        let (id, _, name, menu_type, key, url, _media_id, appid, pagepath, _sort_order, status) = top;
-        if *status != 1 { continue; }
-        
+        let (id, _, name, menu_type, key, url, _media_id, appid, pagepath, _sort_order, status) =
+            top;
+        if *status != 1 {
+            continue;
+        }
+
         // 查找子菜单（parent_id == 当前菜单 id）
-        let sub_buttons: Vec<MenuButton> = menu_list.iter()
+        let sub_buttons: Vec<MenuButton> = menu_list
+            .iter()
             .filter(|m| m.1 == Some(*id))
             .filter_map(|m| {
-                if m.10 != 1 { return None; } // 跳过禁用
+                if m.10 != 1 {
+                    return None;
+                } // 跳过禁用
                 match m.3.as_str() {
                     "click" => Some(MenuButton::Click {
                         name: m.2.clone(),
@@ -160,14 +181,18 @@ fn build_custom_menu(menu_list: &[(i64, Option<i64>, String, String, Option<Stri
         } else {
             None
         };
-        
+
         buttons.push(MainMenuButton {
             name: name.clone(),
-            sub_button: if sub_buttons.is_empty() { None } else { Some(sub_buttons) },
+            sub_button: if sub_buttons.is_empty() {
+                None
+            } else {
+                Some(sub_buttons)
+            },
             button_type,
         });
     }
-    
+
     CustomMenu { button: buttons }
 }
 
@@ -175,19 +200,28 @@ fn build_custom_menu(menu_list: &[(i64, Option<i64>, String, String, Option<Stri
 async fn save_wechat_menu(account_id: i64, menu_data: &serde_json::Value) -> Result<usize> {
     let buttons = menu_data["menu"]["button"].as_array();
     let mut count = 0;
-    
+
     if let Some(btns) = buttons {
         for (idx, btn) in btns.iter().enumerate() {
             count += save_menu_button(account_id, 0, idx as i32, btn).await?;
         }
     }
-    
+
     Ok(count)
 }
 
-fn save_menu_button(account_id: i64, parent_id: i64, sort_order: i32, btn: &serde_json::Value) -> BoxFuture<'_, Result<usize>> {
+fn save_menu_button(
+    account_id: i64,
+    parent_id: i64,
+    sort_order: i32,
+    btn: &serde_json::Value,
+) -> BoxFuture<'_, Result<usize>> {
     let name = btn["name"].as_str().unwrap_or("").to_string();
-    let menu_type = if btn["type"].is_null() { "click".to_string() } else { btn["type"].as_str().unwrap_or("click").to_string() };
+    let menu_type = if btn["type"].is_null() {
+        "click".to_string()
+    } else {
+        btn["type"].as_str().unwrap_or("click").to_string()
+    };
     let key = btn["key"].as_str().map(|s| s.to_string());
     let url = btn["url"].as_str().map(|s| s.to_string());
     let media_id = btn["media_id"].as_str().map(|s| s.to_string());
@@ -197,7 +231,11 @@ fn save_menu_button(account_id: i64, parent_id: i64, sort_order: i32, btn: &serd
 
     let add_arg = WxMenusAdd {
         account_id,
-        parent_id: if parent_id == 0 { None } else { Some(parent_id) },
+        parent_id: if parent_id == 0 {
+            None
+        } else {
+            Some(parent_id)
+        },
         menu_name: name,
         menu_type,
         menu_key: key,
@@ -216,13 +254,13 @@ fn save_menu_button(account_id: i64, parent_id: i64, sort_order: i32, btn: &serd
         WxMenusModel::add(add_arg).await?;
 
         let mut count = 1;
-        
+
         if let Some(sub_buttons) = btn["sub_button"].as_array() {
             for (idx, sub) in sub_buttons.iter().enumerate() {
                 count += save_menu_button(account_id, 0, idx as i32, sub).await?;
             }
         }
-        
+
         Ok(count)
     })
 }

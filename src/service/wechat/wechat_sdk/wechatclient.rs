@@ -1,5 +1,5 @@
 use super::material::amaterial::*;
-use super::menu::amenu::*; 
+use super::menu::amenu::*;
 use crate::service::prelude::*;
 use reqwest::Client;
 
@@ -31,11 +31,7 @@ impl WeChatClient {
         let token_response: AccessTokenResponse = response.json().await?;
         let cache = CacheManager::instance().await;
         let _ = cache
-            .set_string_ex(
-                &self.app_id,
-                &token_response.access_token,
-                7200,
-            )
+            .set_string_ex(&self.app_id, &token_response.access_token, 7200)
             .await;
 
         Ok(token_response.access_token)
@@ -155,7 +151,11 @@ impl WeChatClient {
     }
 
     /// 设置所属行业
-    pub async fn set_industry(&self, industry_id1: &str, industry_id2: &str) -> Result<serde_json::Value> {
+    pub async fn set_industry(
+        &self,
+        industry_id1: &str,
+        industry_id2: &str,
+    ) -> Result<serde_json::Value> {
         let access_token = self.get_access_token().await?;
         let url = format!(
             "https://api.weixin.qq.com/cgi-bin/template/api_set_industry?access_token={}",
@@ -188,7 +188,11 @@ impl WeChatClient {
     }
 
     /// 发送客服消息（文本）
-    pub async fn send_custom_text_message(&self, openid: &str, content: &str) -> Result<serde_json::Value> {
+    pub async fn send_custom_text_message(
+        &self,
+        openid: &str,
+        content: &str,
+    ) -> Result<serde_json::Value> {
         let access_token = self.get_access_token().await?;
         let url = format!(
             "https://api.weixin.qq.com/cgi-bin/message/custom/send?access_token={}",
@@ -216,7 +220,11 @@ impl WeChatClient {
     }
 
     /// 发送客服消息（图片）
-    pub async fn send_custom_image_message(&self, openid: &str, media_id: &str) -> Result<serde_json::Value> {
+    pub async fn send_custom_image_message(
+        &self,
+        openid: &str,
+        media_id: &str,
+    ) -> Result<serde_json::Value> {
         let access_token = self.get_access_token().await?;
         let url = format!(
             "https://api.weixin.qq.com/cgi-bin/message/custom/send?access_token={}",
@@ -296,7 +304,8 @@ impl WeChatClient {
             access_token, media_type
         );
 
-        let file_bytes = tokio::fs::read(file_path).await
+        let file_bytes = tokio::fs::read(file_path)
+            .await
             .map_err(|e| format!("读取文件失败: {}", e))?;
         let part = reqwest::multipart::Part::bytes(file_bytes)
             .file_name(file_name.to_string())
@@ -327,8 +336,7 @@ impl WeChatClient {
             access_token, media_type
         );
 
-        let part = reqwest::multipart::Part::bytes(file_bytes)
-            .file_name(file_name.to_string());
+        let part = reqwest::multipart::Part::bytes(file_bytes).file_name(file_name.to_string());
         let form = reqwest::multipart::Form::new().part("media", part);
 
         let response = self.client.post(&url).multipart(form).send().await?;
@@ -362,10 +370,10 @@ impl WeChatClient {
             access_token, media_type
         );
 
-        let file_bytes = tokio::fs::read(file_path).await
+        let file_bytes = tokio::fs::read(file_path)
+            .await
             .map_err(|e| format!("读取文件失败: {}", e))?;
-        let part = reqwest::multipart::Part::bytes(file_bytes)
-            .file_name(file_name.to_string());
+        let part = reqwest::multipart::Part::bytes(file_bytes).file_name(file_name.to_string());
         let form = reqwest::multipart::Form::new().part("media", part);
 
         let response = self.client.post(&url).multipart(form).send().await?;
@@ -387,16 +395,18 @@ impl WeChatClient {
             access_token
         );
 
-        let file_bytes = tokio::fs::read(file_path).await
+        let file_bytes = tokio::fs::read(file_path)
+            .await
             .map_err(|e| format!("读取文件失败: {}", e))?;
-        let part = reqwest::multipart::Part::bytes(file_bytes)
-            .file_name(file_name.to_string());
-        let form = reqwest::multipart::Form::new()
-            .part("media", part)
-            .text("description", serde_json::json!({
+        let part = reqwest::multipart::Part::bytes(file_bytes).file_name(file_name.to_string());
+        let form = reqwest::multipart::Form::new().part("media", part).text(
+            "description",
+            serde_json::json!({
                 "title": title,
                 "introduction": introduction
-            }).to_string());
+            })
+            .to_string(),
+        );
 
         let response = self.client.post(&url).multipart(form).send().await?;
         let result: UploadPermanentMediaResponse = response.json().await?;
@@ -404,21 +414,17 @@ impl WeChatClient {
     }
 
     /// 上传永久图片（获取URL，用于图文消息内的图片）
-    pub async fn upload_img(
-        &self,
-        file_path: &str,
-        file_name: &str,
-    ) -> Result<UploadImgResponse> {
+    pub async fn upload_img(&self, file_path: &str, file_name: &str) -> Result<UploadImgResponse> {
         let access_token = self.get_access_token().await?;
         let url = format!(
             "https://api.weixin.qq.com/cgi-bin/media/uploadimg?access_token={}",
             access_token
         );
 
-        let file_bytes = tokio::fs::read(file_path).await
+        let file_bytes = tokio::fs::read(file_path)
+            .await
             .map_err(|e| format!("读取文件失败: {}", e))?;
-        let part = reqwest::multipart::Part::bytes(file_bytes)
-            .file_name(file_name.to_string());
+        let part = reqwest::multipart::Part::bytes(file_bytes).file_name(file_name.to_string());
         let form = reqwest::multipart::Form::new().part("media", part);
 
         let response = self.client.post(&url).multipart(form).send().await?;

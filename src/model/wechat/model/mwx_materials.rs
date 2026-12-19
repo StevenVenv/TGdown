@@ -67,7 +67,12 @@ impl WxMaterialsModel {
             .paginate(db, page_per_size);
         let total_pages = paginator.num_pages().await?;
         let list = paginator.fetch_page(page_num - 1).await?;
-        Ok(ListData { list, total, total_pages, page_num })
+        Ok(ListData {
+            list,
+            total,
+            total_pages,
+            page_num,
+        })
     }
 
     pub async fn add(arg: WxMaterialsAdd) -> Result<String> {
@@ -100,10 +105,13 @@ impl WxMaterialsModel {
             sync_status: Set(arg.sync_status.unwrap_or(0)),
             synced_at: Set(arg.synced_at),
             created_at: Set(arg.created_at),
-            updated_at: Set(arg.updated_at)
+            updated_at: Set(arg.updated_at),
         };
         let result = wx_materials::Entity::insert(model).exec(db).await?;
-        Ok(format!("Successfully added record with id: {}", result.last_insert_id))
+        Ok(format!(
+            "Successfully added record with id: {}",
+            result.last_insert_id
+        ))
     }
 
     pub async fn edit(arg: WxMaterialsEdit) -> Result<String> {
@@ -161,7 +169,10 @@ impl WxMaterialsModel {
     }
 
     /// 根据account_id和media_id查找素材
-    pub async fn find_by_media_id(account_id: i64, media_id: &str) -> Result<Option<WxMaterialsModel>> {
+    pub async fn find_by_media_id(
+        account_id: i64,
+        media_id: &str,
+    ) -> Result<Option<WxMaterialsModel>> {
         let db = DB().await;
         let rmodel = wx_materials::Entity::find()
             .filter(wx_materials::Column::AccountId.eq(account_id))
@@ -214,7 +225,7 @@ impl WxMaterialsModel {
                 sync_status: Set(arg.sync_status.unwrap_or(1)),
                 synced_at: Set(arg.synced_at),
                 created_at: Set(arg.created_at),
-                updated_at: Set(arg.updated_at)
+                updated_at: Set(arg.updated_at),
             });
         }
         let result = wx_materials::Entity::insert_many(models).exec(db).await?;

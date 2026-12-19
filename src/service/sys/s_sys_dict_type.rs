@@ -1,9 +1,7 @@
-
-use crate::service::prelude::*;
-use crate::model::sys::model::msys_dict_type::{ 
-    SysDictTypeModel,
-    DictTypeAdd,DictTypeEdit,DictDataSearch,DictTypeDel
+use crate::model::sys::model::msys_dict_type::{
+    DictDataSearch, DictTypeAdd, DictTypeDel, DictTypeEdit, SysDictTypeModel,
 };
+use crate::service::prelude::*;
 
 pub async fn list(
     VQuery(arg): VQuery<PageParams>,
@@ -19,11 +17,11 @@ pub async fn add(VJson(arg): VJson<DictTypeAdd>) -> impl IntoResponse {
 }
 
 pub async fn edit(VJson(arg): VJson<DictTypeEdit>) -> impl IntoResponse {
-     let r = SysDictTypeModel::edit(arg).await;
-     ApiResponse::from_result(r)
+    let r = SysDictTypeModel::edit(arg).await;
+    ApiResponse::from_result(r)
 }
 
-pub async fn delete(VQuery(arg):VQuery<DictTypeDel>) -> impl IntoResponse {
+pub async fn delete(VQuery(arg): VQuery<DictTypeDel>) -> impl IntoResponse {
     let r = SysDictTypeModel::del(arg).await;
     ApiResponse::from_result(r)
 }

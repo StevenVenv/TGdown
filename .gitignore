@@ -19,3 +19,8 @@ target/
 
 # macOS
 .DS_Store
+
+# Local runtime state and secrets
+data/
+config/local.yaml
+*.session

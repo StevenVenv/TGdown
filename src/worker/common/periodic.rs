@@ -197,12 +197,9 @@ impl PeriodicJob {
         self.update(&payload).await
     }
     pub async fn update(&self, periodic_job_str: &str) -> Result<i64> {
-        let next_time = self.next_scheduled_time().ok_or_else(|| {
-            format!(
-                "failed: class: {}, name: {}",
-                self.class, self.name
-            )
-        })?;
+        let next_time = self
+            .next_scheduled_time()
+            .ok_or_else(|| format!("failed: class: {}, name: {}", self.class, self.name))?;
         let cache = CacheManager::instance().await;
 
         cache

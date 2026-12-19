@@ -10,7 +10,7 @@ pub async fn list(
     let rlist = cache
         .get_all_paginated(page_num, page_per_size, search.key)
         .await;
-     
+
     ApiResponse::from_result(rlist)
 }
 

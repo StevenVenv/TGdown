@@ -1,9 +1,80 @@
 use argon2::{
-    password_hash::{SaltString,rand_core::OsRng}, Argon2, Params, PasswordHash, PasswordHasher, PasswordVerifier,
-    Version,
+    password_hash::{rand_core::OsRng, SaltString},
+    Argon2, Params, PasswordHash, PasswordHasher, PasswordVerifier, Version,
 };
 
 use super::error::{Error, Result};
+
+/// URL user-info 组件编码，避免代理凭据中的保留字符被解释为 URL 分隔符。
+pub fn percent_encode_url_component(value: &str) -> String {
+    let mut encoded = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            encoded.push(byte as char);
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    encoded
+}
+
+/// Validate and normalize a proxy host before embedding it in a URL.
+pub fn normalize_proxy_host(host: &str) -> Result<String> {
+    let host = host
+        .trim()
+        .trim_start_matches("socks5://")
+        .trim_start_matches("socks://");
+    if host.is_empty() || host.chars().any(char::is_whitespace) {
+        return Err(Error::Message(
+            "代理地址无效，请检查主机名或 IP 地址".into(),
+        ));
+    }
+
+    if host.starts_with('[') {
+        let Some(ipv6) = host
+            .strip_prefix('[')
+            .and_then(|value| value.strip_suffix(']'))
+        else {
+            return Err(Error::Message(
+                "IPv6 代理地址格式无效，请使用 [::1] 格式".into(),
+            ));
+        };
+        let address = ipv6
+            .parse::<std::net::Ipv6Addr>()
+            .map_err(|_| Error::Message("IPv6 代理地址格式无效，请使用 [::1] 格式".into()))?;
+        return Ok(format!("[{address}]"));
+    }
+
+    if host.parse::<std::net::Ipv6Addr>().is_ok() || host.contains(':') {
+        return Err(Error::Message("代理地址是 IPv6 时请使用 [::1] 格式".into()));
+    }
+
+    if host
+        .bytes()
+        .all(|byte| byte.is_ascii_digit() || byte == b'.')
+    {
+        return host
+            .parse::<std::net::Ipv4Addr>()
+            .map(|address| address.to_string())
+            .map_err(|_| Error::Message("IPv4 代理地址无效，请检查地址中的数字和点号".into()));
+    }
+
+    if host.len() > 253
+        || host.split('.').any(|label| {
+            label.is_empty()
+                || label.len() > 63
+                || label.starts_with('-')
+                || label.ends_with('-')
+                || !label
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        })
+    {
+        return Err(Error::Message("代理主机名格式无效，请检查地址拼写".into()));
+    }
+
+    Ok(host.to_string())
+}
 
 pub fn hash_password(pass: &str) -> Result<String> {
     let arg2 = Argon2::new(

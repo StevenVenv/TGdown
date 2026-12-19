@@ -27,11 +27,13 @@ use tracing_subscriber::{
 };
 
 use crate::cache::CacheManager;
+use crate::db::DB;
 use crate::midle_ware::{ApiMid, AuthMid, OperateLogMid, RequestLogMid};
 use crate::worker::processor_job;
-use crate::db::DB;
 
+use crate::model::sys::model::msys_menu::SysMenuModel;
 use crate::service::sys::s_sys_job;
+use crate::service::tg::stg_download;
 
 #[derive(Default)]
 pub struct App;
@@ -45,6 +47,12 @@ impl App {
     }
     pub async fn db_init(self) -> Self {
         DB().await;
+        if let Err(error) = stg_download::restore_tasks().await {
+            tracing::warn!("无法恢复 TG 下载任务: {}", error);
+        }
+        if let Err(error) = SysMenuModel::normalize_tg_download_menu().await {
+            tracing::warn!("无法归一化 TG 下载菜单: {}", error);
+        }
         CacheManager::init()
             .await
             .expect("Failed to initialize cache manager");
@@ -106,7 +114,7 @@ impl App {
         let serverconfig = APPCOFIG.server.clone();
         let staticdir = ServeDir::new(serverconfig.static_dir);
         let webdir = ServeDir::new(serverconfig.web_dir);
-        Router::new() 
+        Router::new()
             .nest_service("/static", staticdir)
             .nest("/api", self.set_auth_middleware(WebApi::routers()))
             .nest("/api", WebApi::white_routers())

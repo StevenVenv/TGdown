@@ -1,13 +1,10 @@
 use super::validatedjson::ServerError;
-use axum::{
-    extract::{Form, FromRequest, Request},
-};
+use axum::extract::{Form, FromRequest, Request};
 use serde::de::DeserializeOwned;
 use validator::Validate;
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct VForm<T>(pub T);
-
 
 impl<T, S> FromRequest<S> for VForm<T>
 where

@@ -22,7 +22,6 @@ pub async fn delete(VQuery(arg): VQuery<TestApiDel>) -> impl IntoResponse {
     ApiResponse::from_result(r)
 }
 
-
 pub async fn db_index_test(VJson(arg): VJson<TestApiEdit>) -> impl IntoResponse {
     let r = TestApiModel::db_index_test(arg).await;
     ApiResponse::from_result(r)

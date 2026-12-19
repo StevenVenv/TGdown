@@ -1,5 +1,5 @@
-pub use super::entity as entity;
-pub use super::args as args;
+pub use super::args;
+pub use super::entity;
 pub mod mwx_accounts;
 pub mod mwx_auto_replies;
 pub mod mwx_materials;

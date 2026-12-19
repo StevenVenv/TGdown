@@ -1,7 +1,5 @@
 use crate::model::prelude::*;
 
-
-
 #[derive(Serialize, Clone, Debug, Default, Deserialize)]
 pub struct SysMenuListTree {
     #[serde(with = "i64_to_string")]
@@ -11,11 +9,11 @@ pub struct SysMenuListTree {
     pub path: Option<String>,
     pub order: i32,
     pub redirect: Option<String>,
-    pub name:  Option<String>, 
+    pub name: Option<String>,
     pub menu_type: String,
     pub component: Option<String>,
-    pub status: String, 
-    
+    pub status: String,
+
     #[serde(flatten)]
     pub meta: ListMeta,
 
@@ -23,7 +21,7 @@ pub struct SysMenuListTree {
 }
 
 #[derive(Serialize, Clone, Debug, Default, Deserialize)]
-pub struct ListMeta {   
+pub struct ListMeta {
     pub title: String,
     pub icon: Option<String>,
     #[serde(rename = "noCache", with = "string_to_bool")]
@@ -42,9 +40,8 @@ pub struct ListMeta {
     pub can_to: String,
     #[serde(rename = "alwaysShow", with = "string_to_bool")]
     pub always_show: String,
-    pub i18nkey: Option<String>
+    pub i18nkey: Option<String>,
 }
-
 
 #[derive(Deserialize, Clone, Debug, Default, Validate)]
 pub struct MenuSearch {
@@ -52,11 +49,11 @@ pub struct MenuSearch {
     pub id: i64,
     pub path: Option<String>,
     pub redirect: Option<String>,
-    pub name:  Option<String>,
+    pub name: Option<String>,
     pub title: String,
     pub menu_type: String,
     pub component: Option<String>,
-    pub status: String
+    pub status: String,
 }
 
 //编辑
@@ -68,10 +65,10 @@ pub struct MenuEdit {
     pub pid: i64,
     pub path: Option<String>,
     pub redirect: Option<String>,
-    pub name:  Option<String>,
+    pub name: Option<String>,
     pub menu_type: String,
     pub component: Option<String>,
-    pub status: String, 
+    pub status: String,
     pub order: i32,
     pub remark: Option<String>,
     #[serde(flatten)]
@@ -82,7 +79,7 @@ pub struct MenuEdit {
 pub struct MenuResp {
     #[serde(with = "i64_to_string")]
     pub id: i64,
-    pub name:  Option<String>,
+    pub name: Option<String>,
     pub title: String,
     pub i18nkey: Option<String>,
     #[serde(with = "i64_to_string")]
@@ -90,7 +87,7 @@ pub struct MenuResp {
     pub order: i32,
     pub path: Option<String>,
     pub component: Option<String>,
-    pub redirect: Option<String>, 
+    pub redirect: Option<String>,
     pub href: Option<String>,
     pub no_cache: String,
     pub menu_type: String,
@@ -116,7 +113,7 @@ pub struct UserMenu {
     pub path: Option<String>,
     pub order: i32,
     pub redirect: Option<String>,
-    pub name:  Option<String>,
+    pub name: Option<String>,
     pub title: String,
     pub menu_type: String,
     pub component: Option<String>,
@@ -150,7 +147,7 @@ pub struct RouteMeta {
     pub active_menu: String,
     #[serde(rename = "canTo", with = "string_to_bool")]
     pub can_to: String,
-    pub i18nkey: Option<String>
+    pub i18nkey: Option<String>,
 }
 
 #[derive(Deserialize, Clone, Debug, Default, Validate)]
@@ -159,11 +156,11 @@ pub struct MenuAdd {
     pub pid: i64,
     pub path: Option<String>,
     pub redirect: Option<String>,
-    pub name:  Option<String>,
+    pub name: Option<String>,
     pub menu_type: String,
-    pub api:  Option<String>,
+    pub api: Option<String>,
     pub order: i32,
-    pub method:  Option<String>,
+    pub method: Option<String>,
     pub component: Option<String>,
     pub status: String,
     pub remark: Option<String>,
@@ -173,5 +170,5 @@ pub struct MenuAdd {
 #[derive(Deserialize, Clone, Debug, Default, Validate)]
 pub struct MenuDel {
     #[serde(with = "i64_to_string")]
-    pub id: i64
+    pub id: i64,
 }

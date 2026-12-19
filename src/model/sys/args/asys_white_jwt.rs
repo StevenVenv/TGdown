@@ -30,13 +30,13 @@ pub struct WhiteJwtRes {
     pub msg: Option<String>,
     pub login_time: Option<DateTime>,
     #[sea_orm(skip)]
-    pub useronline:bool,
+    pub useronline: bool,
 }
 
 #[derive(Deserialize, Serialize)]
 pub struct WhiteJwtEdit {
     pub token_id: i64,
-    pub token_expr: i64
+    pub token_expr: i64,
 }
 
 #[derive(Deserialize, Serialize, Validate)]

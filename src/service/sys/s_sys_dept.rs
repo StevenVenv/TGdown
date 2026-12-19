@@ -7,9 +7,9 @@ use std::collections::{HashMap, HashSet};
 pub async fn list_tree(
     VQuery(arg): VQuery<PageParams>,
     VQuery(search): VQuery<SysDeptSearch>,
-    userinfo: UserInfo
+    userinfo: UserInfo,
 ) -> impl IntoResponse {
-    let rlist = SysDeptModel::list_tree(arg, search,userinfo).await;
+    let rlist = SysDeptModel::list_tree(arg, search, userinfo).await;
     let data = match rlist {
         Ok(data) => data,
         Err(e) => return ApiResponse::bad_request(e.to_string()),
@@ -104,10 +104,7 @@ pub fn dept_to_tree(mut depts: Vec<DeptTree>) -> Vec<DeptTree> {
 
     // 2. 递归构建：从某个 parent_id 开始，取出它的所有子部门，
     //    对每个子部门再递归构建其 children
-    fn build_subtree(
-        parent_id: i64,
-        by_parent: &mut HashMap<i64, Vec<DeptTree>>,
-    ) -> Vec<DeptTree> {
+    fn build_subtree(parent_id: i64, by_parent: &mut HashMap<i64, Vec<DeptTree>>) -> Vec<DeptTree> {
         if let Some(mut children) = by_parent.remove(&parent_id) {
             for child in &mut children {
                 let cid = child.dept.dept_id;

@@ -1,7 +1,7 @@
-use crate::service::prelude::*;
 use crate::model::wechat::model::mwx_auto_replies::{
-    WxAutoRepliesModel, WxAutoRepliesAdd, WxAutoRepliesEdit, WxAutoRepliesSearch, WxAutoRepliesDel,
+    WxAutoRepliesAdd, WxAutoRepliesDel, WxAutoRepliesEdit, WxAutoRepliesModel, WxAutoRepliesSearch,
 };
+use crate::service::prelude::*;
 pub async fn list_tree(
     VQuery(arg): VQuery<PageParams>,
     VQuery(search): VQuery<WxAutoRepliesSearch>,

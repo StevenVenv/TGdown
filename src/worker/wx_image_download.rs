@@ -4,8 +4,8 @@ use crate::service::prelude::*;
 use crate::worker::common::{Worker, WorkerOpts};
 use crate::worker::AppWorker;
 use async_trait::async_trait;
-use serde::{Deserialize, Serialize};
 use sea_orm::Set;
+use serde::{Deserialize, Serialize};
 
 /// Worker 参数：消息 ID + 原始图片 URL
 #[derive(Deserialize, Serialize, Clone, Default)]
@@ -30,7 +30,11 @@ impl Worker<WxImageDownloadMsg> for WxImageDownloadWorker {
     }
 
     async fn perform(&self, arg: WxImageDownloadMsg) -> Result<()> {
-        tracing::info!("开始下载微信图片: msg_id={}, url={}", arg.msg_id, arg.pic_url);
+        tracing::info!(
+            "开始下载微信图片: msg_id={}, url={}",
+            arg.msg_id,
+            arg.pic_url
+        );
 
         // 下载图片
         let client = reqwest::Client::new();

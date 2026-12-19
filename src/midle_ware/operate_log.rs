@@ -21,6 +21,9 @@ pub async fn operate_log_fn_mid(
         Some(x) => x.clone(),
         None => return Ok(next.run(req).await),
     };
+    if req_ctx.path.starts_with("/tg/") {
+        return Ok(next.run(req).await);
+    }
     let now = Instant::now();
     let res_end = next.run(req).await;
     let duration = now.elapsed();
@@ -75,7 +78,7 @@ pub async fn oper_log_add_fn(
         Ok(x) => x,
         Err(_) => return Err("err".into()),
     };
- 
+
     let now = Local::now().naive_local();
     // 打印日志
     let req_data = ctx.clone();
@@ -173,7 +176,7 @@ async fn db_log(
             oper_param: Some({
                 let txt = ctx.path_params;
                 if txt.len() > 2048 {
-                    let truncated = &txt[..2000];  
+                    let truncated = &txt[..2000];
                     format!("{truncated} ...数据太长，不记录完整内容。")
                 } else {
                     txt

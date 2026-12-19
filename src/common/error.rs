@@ -7,7 +7,7 @@ use serde::de::Visitor;
 use serde::ser::{Serialize, Serializer};
 use serde::{Deserialize, Deserializer};
 use std::error::Error as StdError;
-use std::fmt::{self, Debug, Display}; 
+use std::fmt::{self, Debug, Display};
 use std::sync::PoisonError;
 use std::time::{Duration, Instant};
 pub type Result<T> = std::result::Result<T, Error>;
@@ -93,12 +93,12 @@ impl_error_from!(
     lettre::address::AddressError,
     lettre::transport::smtp::Error,
     serde_json::Error,
-    reqwest::Error, 
+    reqwest::Error,
     cron_clock::error::Error,
     std::num::ParseIntError,
     std::num::ParseFloatError,
     std::str::Utf8Error,
-    bb8_redis::redis::RedisError, 
+    bb8_redis::redis::RedisError,
     bb8_redis::bb8::RunError<bb8_redis::redis::RedisError>
 );
 

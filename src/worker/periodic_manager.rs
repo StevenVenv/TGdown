@@ -3,7 +3,6 @@ use super::common::periodic;
 pub async fn clear_periodic_worker() {
     let _ = periodic::destroy_all().await;
 }
- 
 
 pub async fn periodic_worker<Args>(
     cron_str: &str,

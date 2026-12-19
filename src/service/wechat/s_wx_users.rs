@@ -1,7 +1,7 @@
-use crate::service::prelude::*;
 use crate::model::wechat::model::mwx_users::{
-    WxUsersModel, WxUsersAdd, WxUsersEdit, WxUsersSearch, WxUsersDel,
+    WxUsersAdd, WxUsersDel, WxUsersEdit, WxUsersModel, WxUsersSearch,
 };
+use crate::service::prelude::*;
 pub async fn list_tree(
     VQuery(arg): VQuery<PageParams>,
     VQuery(search): VQuery<WxUsersSearch>,

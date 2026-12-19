@@ -32,10 +32,7 @@ pub fn white_wechat() -> Router {
                     .post(official_account_service::official_account),
             )
             // 微信支付回调通知（微信服务器调用，无 JWT）
-            .route(
-                "/wxpay/notify/{account_id}",
-                post(s_wx_pay::pay_notify),
-            ),
+            .route("/wxpay/notify/{account_id}", post(s_wx_pay::pay_notify)),
     )
 }
 

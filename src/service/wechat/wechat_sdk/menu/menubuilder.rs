@@ -5,8 +5,7 @@ pub struct MenuBuilder {
     buttons: Vec<MainMenuButton>,
 }
 
-impl MenuBuilder { 
-
+impl MenuBuilder {
     pub fn add_click_button(mut self, name: &str, key: &str) -> Self {
         self.buttons.push(MainMenuButton {
             name: name.to_string(),

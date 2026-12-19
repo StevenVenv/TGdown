@@ -11,10 +11,7 @@ impl WxUsersModel {
             .await?;
         Ok(rmodel)
     }
-    pub async fn list(
-        arg: PageParams,
-        search: WxUsersSearch,
-    ) -> Result<ListData<WxUsersResp>> {
+    pub async fn list(arg: PageParams, search: WxUsersSearch) -> Result<ListData<WxUsersResp>> {
         let page_num = arg.page_num.unwrap_or(1);
         let page_per_size = arg.page_size.unwrap_or(10);
         let db = DB().await;
@@ -63,7 +60,12 @@ impl WxUsersModel {
             .paginate(db, page_per_size);
         let total_pages = paginator.num_pages().await?;
         let list = paginator.fetch_page(page_num - 1).await?;
-        Ok(ListData { list, total, total_pages, page_num })
+        Ok(ListData {
+            list,
+            total,
+            total_pages,
+            page_num,
+        })
     }
     pub async fn add(arg: WxUsersAdd) -> Result<String> {
         let db = DB().await;
@@ -90,10 +92,13 @@ impl WxUsersModel {
             last_interact_time: Set(arg.last_interact_time),
             message_count: Set(arg.message_count),
             created_at: Set(arg.created_at),
-            updated_at: Set(arg.updated_at)
+            updated_at: Set(arg.updated_at),
         };
         let result = wx_users::Entity::insert(model).exec(db).await?;
-        Ok(format!("Successfully added record with id: {}", result.last_insert_id))
+        Ok(format!(
+            "Successfully added record with id: {}",
+            result.last_insert_id
+        ))
     }
     pub async fn edit(arg: WxUsersEdit) -> Result<String> {
         let db = DB().await;

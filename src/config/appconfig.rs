@@ -4,7 +4,7 @@ use crate::common::{error::Result, tera};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use serde_variant::to_variant_name;
-use std::collections::{BTreeMap,HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::env;
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -12,7 +12,7 @@ pub struct AppConfig {
     pub logger: Logger,
     pub server: Server,
     pub databases: Vec<DbCfg>,
-     #[serde(default)]
+    #[serde(default)]
     pub db_routing: Option<DbRoutingCfg>,
     pub cache: CacheConfig,
     #[serde(default)]
@@ -47,6 +47,13 @@ impl AppConfig {
 pub struct System {
     /// 超级管理员账号
     pub super_role: Vec<i64>,
+    /// 是否开启登录验证码，false 时登录跳过验证码校验
+    #[serde(default = "default_true")]
+    pub captcha_enable: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Ssl {
@@ -144,10 +151,9 @@ pub enum Format {
     Json,
 }
 
-
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[allow(clippy::struct_excessive_bools)]
-pub struct DbCfg  {
+pub struct DbCfg {
     pub name: String,
     pub uri: String,
     #[serde(default = "default_max_connections")]
@@ -155,36 +161,49 @@ pub struct DbCfg  {
     #[serde(default = "default_min_connections")]
     pub min_connections: u32,
     #[serde(default = "default_connect_timeout_ms")]
-    pub connect_timeout: u64,  
+    pub connect_timeout: u64,
     #[serde(default = "default_idle_timeout_ms")]
-    pub idle_timeout: u64,    
+    pub idle_timeout: u64,
     #[serde(default)]
     pub enable_logging: bool,
- 
 }
-fn default_max_connections() -> u32 { 16 }
-fn default_min_connections() -> u32 { 1 }
-fn default_connect_timeout_ms() -> u64 { 3000 }
-fn default_idle_timeout_ms() -> u64 { 300_000 }
+fn default_max_connections() -> u32 {
+    16
+}
+fn default_min_connections() -> u32 {
+    1
+}
+fn default_connect_timeout_ms() -> u64 {
+    3000
+}
+fn default_idle_timeout_ms() -> u64 {
+    300_000
+}
 
-#[derive(Debug, Clone, Deserialize,Serialize,Default)]
-#[serde(rename_all = "snake_case")] 
+#[derive(Debug, Clone, Deserialize, Serialize, Default)]
+#[serde(rename_all = "snake_case")]
 pub enum ReadStrategy {
     #[default]
     RoundRobin,
     Random,
     Weighted,
 }
- 
-fn default_retry_attempts() -> usize { 2 }
-fn default_circuit_break_ms() -> u64 { 30_000 }
-fn default_fallback_to_write() -> bool { true }
-#[derive(Debug, Clone, Default, Deserialize,Serialize)]
+
+fn default_retry_attempts() -> usize {
+    2
+}
+fn default_circuit_break_ms() -> u64 {
+    30_000
+}
+fn default_fallback_to_write() -> bool {
+    true
+}
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct DbRoutingCfg {
     pub default: Option<String>,
     pub write: Option<String>,
     pub reads: Option<Vec<String>>,
- 
+
     pub read_strategy: ReadStrategy,
 
     #[serde(default)]
@@ -313,14 +332,13 @@ impl Server {
 ///   mode: BackgroundQueue
 /// ```
 #[derive(Debug, Clone, Deserialize, Serialize, Default)]
-pub struct Workers { 
+pub struct Workers {
     /// Custom queue names declaration. Required if you set up a dedicated
     /// worker against a dedicated queue.
     pub queues: Option<Vec<String>>,
     /// The number of workers to start
-    pub num_workers: u16
+    pub num_workers: u16,
 }
-
 
 /// Server middleware configuration structure.
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -467,9 +485,8 @@ pub struct MailerAuth {
 }
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct CacheConfig {
-    pub cache_type: String,    
+    pub cache_type: String,
     pub namespace: Option<String>,
-    pub url: Option<String>,    
+    pub url: Option<String>,
     pub pool_size: Option<u32>,
 }
- 

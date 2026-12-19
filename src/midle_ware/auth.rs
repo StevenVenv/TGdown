@@ -1,4 +1,4 @@
-use super::jwt::UserInfo; 
+use super::jwt::UserInfo;
 use crate::service::sys::s_sys_role_api;
 use axum::{
     body::{self, Body},
@@ -68,7 +68,7 @@ pub async fn api_fn_mid(req: Request, next: Next) -> Result<Response, (StatusCod
     let apiauth = s_sys_role_api::check_api_permission(user.rid, &ctx.path, &ctx.method).await;
     if apiauth {
         Ok(next.run(req).await)
-    } else { 
+    } else {
         info!("没有API权限{:?} {}", user, apiauth);
         let body = Json(json!({
             "message": "没有API权限",
@@ -186,14 +186,30 @@ pub async fn request_log_fn_mid(
         .await
         .map_err(|e| (StatusCode::BAD_REQUEST, format!("读取请求体失败: {}", e)))?;
 
-    let (preview, truncated) = lossy_preview(&body_bytes, MAX_LOG_PREVIEW_BYTES);
+    let sensitive_request = path.contains("/tg/");
+    let (preview, truncated) = if sensitive_request {
+        ("<redacted>".to_string(), false)
+    } else {
+        lossy_preview(&body_bytes, MAX_LOG_PREVIEW_BYTES)
+    };
+
+    let safe_uri = if sensitive_request {
+        uri.path().to_string()
+    } else {
+        uri.to_string()
+    };
+    let safe_query = if sensitive_request {
+        "<redacted>".to_string()
+    } else {
+        query
+    };
 
     info!(
         "http-request method:{} url:{} path:{} query:{} user_agent:{} content_type:{} body_size:{} body:{}{}",
         method,
-        uri,
+        safe_uri,
         path,
-        query,
+        safe_query,
         user_agent,
         content_type,
         body_bytes.len(),

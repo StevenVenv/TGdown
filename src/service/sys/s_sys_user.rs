@@ -38,25 +38,56 @@ pub async fn get_user_info(uid: i64) -> Result<UserInfoDetail> {
 }
 
 pub async fn login(header: HeaderMap, VJson(arg): VJson<LoginParams>) -> impl IntoResponse {
-    let capid = arg.captchaid;
+    let captcha_enable = APPCOFIG.system.captcha_enable;
     let cache = CacheManager::instance().await;
-    let captcha_info = if let Ok(info) = cache
-        .get_oneuse_value::<CaptchaCacheInfo>(&format!("capcha:{}", capid))
-        .await
-    {
-        info
-    } else {
-        return ApiResponse::bad_request("Invalid or expired verification code");
-    };
-    info!("captcha:{}  {}", captcha_info.client_id, arg.client_id);
-    if arg.client_id != captcha_info.client_id {
-        return ApiResponse::bad_request("Verification code error");
+    if captcha_enable {
+        let capid = arg.captchaid.unwrap_or_default();
+        let captcha_info = if let Ok(info) = cache
+            .get_oneuse_value::<CaptchaCacheInfo>(&format!("capcha:{}", capid))
+            .await
+        {
+            info
+        } else {
+            return ApiResponse::bad_request("Invalid or expired verification code");
+        };
+        info!("captcha:{}  {}", captcha_info.client_id, arg.client_id);
+        if arg.client_id != captcha_info.client_id {
+            return ApiResponse::bad_request("Verification code error");
+        }
+
+        if arg.captcha.to_lowercase() != captcha_info.cache_text.to_lowercase() {
+            let mut login_add = LoginInfoAdd {
+                user_name: arg.username.clone(),
+                status: Some("1".into()),
+                msg: Some(format!(
+                    "Entered code: {}, verification code incorrect",
+                    arg.captcha
+                )),
+                ..Default::default()
+            };
+            login_add.browser = None;
+            let rlogin_info_add = SysLoginInfoModel::add(login_add).await;
+            if let Ok(login_info_add) = rlogin_info_add {
+                let info_msg = LoginInfoMsg {
+                    ipaddr: get_remote_ip(header.clone()),
+                    info_id: login_info_add.info_id,
+                };
+                let _ = LoginInfoWorker::execute_async(info_msg).await;
+            }
+
+            return ApiResponse::bad_request("Verification code error");
+        }
     }
 
     info!("header:{:?}", header.clone());
     let ipaddr = get_remote_ip(header.clone());
     info!("ip:{}", ipaddr);
-    let user_agent_str = header.get("user-agent").unwrap().to_str().unwrap();
+    // User-Agent is optional. Do not panic on API clients/proxies that omit it
+    // (or send an invalid value), otherwise a valid login request becomes HTTP 500.
+    let user_agent_str = header
+        .get("user-agent")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("unknown");
     let useragent = login_info_function::get_user_agent_info(user_agent_str);
 
     let mut login_add = LoginInfoAdd {
@@ -70,23 +101,6 @@ pub async fn login(header: HeaderMap, VJson(arg): VJson<LoginParams>) -> impl In
         device_type: Some(useragent.device),
         ..Default::default()
     };
-    if arg.captcha.to_lowercase() != captcha_info.cache_text.to_lowercase() {
-        login_add.status = Some("1".into());
-        login_add.msg = Some(format!(
-            "Entered code: {}, verification code incorrect",
-            arg.captcha
-        ));
-        let rlogin_info_add = SysLoginInfoModel::add(login_add).await;
-        if let Ok(login_info_add) = rlogin_info_add {
-            let info_msg = LoginInfoMsg {
-                ipaddr,
-                info_id: login_info_add.info_id,
-            };
-            let _ = LoginInfoWorker::execute_async(info_msg).await;
-        }
-
-        return ApiResponse::bad_request("Verification code error");
-    }
 
     let ouser = if let Some(email) = arg.email {
         SysUserModel::find_by_email(email.as_str()).await
@@ -188,7 +202,7 @@ pub async fn refersh_token(userinfo: UserInfo) -> impl IntoResponse {
         rid: userinfo.rid,
         username: userinfo.username,
     };
-    let token_id: i64 =userinfo.token_id;
+    let token_id: i64 = userinfo.token_id;
     let token = jwt::authorize(authplay.clone(), token_id).await.unwrap();
     let white_edit = WhiteJwtEdit {
         token_expr: token.exp,
@@ -218,14 +232,13 @@ pub async fn change_password(VJson(arg): VJson<ChangePasswordParams>) -> impl In
     info!("user:{:?}", user);
     ApiResponse::from_result(user)
 }
- 
 
 pub async fn list(
     VQuery(arg): VQuery<PageParams>,
     VQuery(search): VQuery<UserSearch>,
     userinfo: UserInfo,
 ) -> impl IntoResponse {
-    let rlist = SysUserModel::list(arg, search,userinfo).await;
+    let rlist = SysUserModel::list(arg, search, userinfo).await;
     ApiResponse::from_result(rlist)
 }
 
@@ -269,7 +282,7 @@ pub async fn update_avatar(
     userinfo: UserInfo,
     VJson(arg): VJson<UserAvatarEdit>,
 ) -> impl IntoResponse {
-    match s_sys_upload::save_base64_img(&arg.avatar,"avatar").await {
+    match s_sys_upload::save_base64_img(&arg.avatar, "avatar").await {
         Ok((domain_avatar, avatar)) => {
             let _ = SysUserModel::update_avatar(userinfo.uid, avatar).await;
             ApiResponse::ok(domain_avatar)

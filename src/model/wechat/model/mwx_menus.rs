@@ -2,10 +2,7 @@ pub use super::args::awx_menus::*;
 pub use super::entity::wx_menus::{self, ActiveModel, Model as WxMenusModel};
 use crate::model::prelude::*;
 impl WxMenusModel {
-    pub async fn list(
-        arg: PageParams,
-        search: WxMenusSearch,
-    ) -> Result<ListData<WxMenusResp>> {
+    pub async fn list(arg: PageParams, search: WxMenusSearch) -> Result<ListData<WxMenusResp>> {
         let page_num = arg.page_num.unwrap_or(1);
         let page_per_size = arg.page_size.unwrap_or(10);
         let db = DB().await;
@@ -44,7 +41,12 @@ impl WxMenusModel {
             .paginate(db, page_per_size);
         let total_pages = paginator.num_pages().await?;
         let list = paginator.fetch_page(page_num - 1).await?;
-        Ok(ListData { list, total, total_pages, page_num })
+        Ok(ListData {
+            list,
+            total,
+            total_pages,
+            page_num,
+        })
     }
     pub async fn add(arg: WxMenusAdd) -> Result<String> {
         let db = DB().await;
@@ -64,10 +66,13 @@ impl WxMenusModel {
             sort_order: Set(arg.sort_order),
             status: Set(arg.status),
             created_at: Set(arg.created_at),
-            updated_at: Set(arg.updated_at)
+            updated_at: Set(arg.updated_at),
         };
         let result = wx_menus::Entity::insert(model).exec(db).await?;
-        Ok(format!("Successfully added record with id: {}", result.last_insert_id))
+        Ok(format!(
+            "Successfully added record with id: {}",
+            result.last_insert_id
+        ))
     }
     pub async fn edit(arg: WxMenusEdit) -> Result<String> {
         let db = DB().await;
@@ -105,7 +110,23 @@ impl WxMenusModel {
     }
 
     /// 获取指定公众号的所有菜单（用于发布到微信）
-    pub async fn get_all_by_account(account_id: i64) -> Result<Vec<(i64, Option<i64>, String, String, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, i32, i8)>> {
+    pub async fn get_all_by_account(
+        account_id: i64,
+    ) -> Result<
+        Vec<(
+            i64,
+            Option<i64>,
+            String,
+            String,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            i32,
+            i8,
+        )>,
+    > {
         let db = DB().await;
         let list = wx_menus::Entity::find()
             .filter(wx_menus::Column::AccountId.eq(account_id))
@@ -122,7 +143,19 @@ impl WxMenusModel {
             .column(wx_menus::Column::Pagepath)
             .column(wx_menus::Column::SortOrder)
             .column(wx_menus::Column::Status)
-            .into_tuple::<(i64, Option<i64>, String, String, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, i32, i8)>()
+            .into_tuple::<(
+                i64,
+                Option<i64>,
+                String,
+                String,
+                Option<String>,
+                Option<String>,
+                Option<String>,
+                Option<String>,
+                Option<String>,
+                i32,
+                i8,
+            )>()
             .all(db)
             .await?;
         Ok(list)

@@ -1,8 +1,8 @@
+use super::Job;
 use crate::cache::CacheManager;
 use crate::common::error::Result;
 use rand::RngExt;
 use sha2::{Digest, Sha256};
-use super::Job;
 
 #[derive(Debug)]
 pub struct UnitOfWork {
@@ -35,7 +35,10 @@ impl UnitOfWork {
         if let Some(ref duration) = job.unique_for {
             let args_as_json_string: String = serde_json::to_string(&job.args)?;
             let digest = Sha256::digest(&args_as_json_string);
-            let args_hash = digest.iter().map(|b| format!("{:02x}", b)).collect::<String>();
+            let args_hash = digest
+                .iter()
+                .map(|b| format!("{:02x}", b))
+                .collect::<String>();
             let redis_key = format!(
                 "enqueue:unique:{}:{}:{}",
                 &job.queue, &job.class, &args_hash
@@ -53,11 +56,18 @@ impl UnitOfWork {
 
         let queue_key = &self.queue;
         let job_json = serde_json::to_string(&job)?;
-        tracing::info!("Enqueuing job: class={}, queue={}, jid={}", &job.class, queue_key, &job.jid);
-        cache
-            .lpush(queue_key, &job_json)
-            .await?;
-        tracing::info!("Job enqueued successfully: class={}, queue={}", &job.class, queue_key);
+        tracing::info!(
+            "Enqueuing job: class={}, queue={}, jid={}",
+            &job.class,
+            queue_key,
+            &job.jid
+        );
+        cache.lpush(queue_key, &job_json).await?;
+        tracing::info!(
+            "Job enqueued successfully: class={}, queue={}",
+            &job.class,
+            queue_key
+        );
         Ok(())
     }
 
@@ -77,8 +87,7 @@ impl UnitOfWork {
     }
 
     fn retry_job_at(count: usize) -> chrono::DateTime<chrono::Utc> {
-        let seconds_to_delay =
-            count.pow(4) + 15 + (rand::rng().random_range(0..30) * (count + 1));
+        let seconds_to_delay = count.pow(4) + 15 + (rand::rng().random_range(0..30) * (count + 1));
 
         chrono::Utc::now() + chrono::Duration::seconds(seconds_to_delay as i64)
     }

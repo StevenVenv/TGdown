@@ -2,7 +2,7 @@ use std::{
     hint::spin_loop,
     sync::atomic::{AtomicI64, Ordering},
     time::SystemTime,
-}; 
+};
 
 // const DIFFERENCE: u64 = CUSTOM_EPOCH - TARGET_EPOCH;
 pub struct SnowflakeIdGenerator {

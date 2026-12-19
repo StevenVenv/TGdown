@@ -49,7 +49,12 @@ impl WxMessagesModel {
             .paginate(db, page_per_size);
         let total_pages = paginator.num_pages().await?;
         let list = paginator.fetch_page(page_num - 1).await?;
-        Ok(ListData { list, total, total_pages, page_num })
+        Ok(ListData {
+            list,
+            total,
+            total_pages,
+            page_num,
+        })
     }
     pub async fn add(arg: WxMessagesAdd) -> Result<String> {
         let db = DB().await;
@@ -74,10 +79,13 @@ impl WxMessagesModel {
             event_key: Set(arg.event_key),
             reply_msg_id: Set(arg.reply_msg_id),
             is_auto_reply: Set(arg.is_auto_reply),
-            created_at: Set(arg.created_at)
+            created_at: Set(arg.created_at),
         };
         let result = wx_messages::Entity::insert(model).exec(db).await?;
-        Ok(format!("Successfully added record with id: {}", result.last_insert_id))
+        Ok(format!(
+            "Successfully added record with id: {}",
+            result.last_insert_id
+        ))
     }
     pub async fn edit(arg: WxMessagesEdit) -> Result<String> {
         let db = DB().await;

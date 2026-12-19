@@ -1,14 +1,14 @@
+use crate::worker::common::{Worker, WorkerOpts};
 use serde::{Deserialize, Serialize};
-use crate::worker::common::{Worker,WorkerOpts};
 mod email_sender;
 pub mod template;
-use crate::config::APPCOFIG;
-use crate::worker::AppWorker;
 use crate::common::error::Result;
+use crate::config::APPCOFIG;
+use crate::model::sys::model::msys_mail_log::SysMailLogModel;
+use crate::worker::AppWorker;
 use async_trait::async_trait;
 pub use email_sender::EmailSender;
 use tokio::sync::OnceCell;
-use crate::model::sys::model::msys_mail_log::SysMailLogModel;
 
 static EMAILSENDER: OnceCell<EmailSender> = OnceCell::const_new();
 use self::template::Template;
@@ -56,13 +56,13 @@ impl AppWorker<Email> for MailerWorker {
 #[async_trait]
 impl Worker<Email> for MailerWorker {
     /// Returns options for the mailer worker, specifying the queue to process.
-    fn opts() -> WorkerOpts<Email, Self> { 
+    fn opts() -> WorkerOpts<Email, Self> {
         WorkerOpts::new().queue("mailer")
     }
 
     /// Performs the email sending operation using the provided [`AppContext`]
     /// and email details.
-    async fn perform(&self, email: Email) ->  Result<()> {
+    async fn perform(&self, email: Email) -> Result<()> {
         let mailer = EMAILSENDER.get_or_init(email_init).await;
         let result = mailer.mail(&email).await;
 
@@ -73,7 +73,8 @@ impl Worker<Email> for MailerWorker {
                     let _ = SysMailLogModel::update_status(log_id, "success", None).await;
                 }
                 Err(e) => {
-                    let _ = SysMailLogModel::update_status(log_id, "failed", Some(e.to_string())).await;
+                    let _ =
+                        SysMailLogModel::update_status(log_id, "failed", Some(e.to_string())).await;
                 }
             }
         }
@@ -102,7 +103,7 @@ pub async fn mail_template(dir: String, args: Args) -> Result<()> {
         text: content.text,
         html: content.html,
     })
-    .await 
+    .await
 }
 
 async fn mail(email: &Email) -> Result<()> {

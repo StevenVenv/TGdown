@@ -21,9 +21,9 @@ pub struct TestDataScopeAdd {
     pub title: String,
     pub content: Option<String>,
     pub status: String,
-    #[serde(with = "option_string_or_i64",default)]
+    #[serde(with = "option_string_or_i64", default)]
     pub dept_id: Option<i64>,
-    #[serde(with = "option_string_or_i64",default)]
+    #[serde(with = "option_string_or_i64", default)]
     pub owner_id: Option<i64>,
 }
 
@@ -34,9 +34,9 @@ pub struct TestDataScopeEdit {
     pub title: String,
     pub content: Option<String>,
     pub status: String,
-    #[serde(with = "option_string_or_i64",default)]
+    #[serde(with = "option_string_or_i64", default)]
     pub dept_id: Option<i64>,
-    #[serde(with = "option_string_or_i64",default)]
+    #[serde(with = "option_string_or_i64", default)]
     pub owner_id: Option<i64>,
 }
 

@@ -27,7 +27,7 @@ impl SysRoleMenuModel {
         sys_role_menu::Entity::delete_many()
             .filter(sys_role_menu::Column::RoleId.eq(role_id))
             .exec(db)
-            .await?; 
+            .await?;
         for menu_id in menu_ids {
             let mut role_menu = ActiveModel::new();
             role_menu.role_id = Set(role_id);

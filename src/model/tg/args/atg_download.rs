@@ -1,0 +1,151 @@
+use super::atg_download_template::TgTemplateRules;
+use crate::model::prelude::*;
+use serde::{Deserialize, Serialize};
+use validator::Validate;
+
+#[derive(Debug, Clone, Deserialize, Validate)]
+pub struct TgMediaScan {
+    #[serde(with = "i64_to_string")]
+    pub account_id: i64,
+    #[serde(with = "i64_to_string")]
+    pub peer_id: i64,
+    #[validate(length(min = 1, max = 16))]
+    pub chat_type: String,
+    #[validate(range(min = 1, max = 5000))]
+    pub limit: Option<u16>,
+    /// Message order for the scan. `desc` (newest to oldest) is the default.
+    #[validate(length(max = 4))]
+    pub order: Option<String>,
+    /// Compatibility alias for clients that express ascending order as `reverse: true`.
+    pub reverse: Option<bool>,
+}
+
+#[derive(Debug, Clone, Deserialize, Validate)]
+pub struct TgMediaDownload {
+    #[serde(with = "i64_to_string")]
+    pub account_id: i64,
+    #[serde(with = "i64_to_string")]
+    pub peer_id: i64,
+    #[validate(length(min = 1, max = 16))]
+    pub chat_type: String,
+    pub message_id: i32,
+    #[validate(length(max = 255))]
+    pub file_name: Option<String>,
+    /// Accepted for task payload compatibility; selecting an order does not change a
+    /// single-message download.
+    #[validate(length(max = 4))]
+    pub order: Option<String>,
+    pub reverse: Option<bool>,
+}
+
+#[derive(Debug, Clone, Deserialize, Validate)]
+pub struct TgDownloadTaskCreate {
+    #[serde(with = "i64_to_string")]
+    pub account_id: i64,
+    #[serde(with = "i64_to_string")]
+    pub peer_id: i64,
+    #[validate(length(min = 1, max = 16))]
+    pub chat_type: String,
+    #[validate(range(min = 1, max = 5000))]
+    pub limit: Option<u16>,
+    #[validate(length(max = 4))]
+    pub order: Option<String>,
+    pub reverse: Option<bool>,
+    #[serde(default)]
+    pub monitor: bool,
+    #[serde(default, with = "option_string_or_i64")]
+    pub template_id: Option<i64>,
+    #[serde(default, with = "option_string_or_i64")]
+    pub bot_id: Option<i64>,
+    #[serde(default)]
+    pub target_chat_id: Option<String>,
+    #[serde(default)]
+    pub target_chat_type: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Validate)]
+pub struct TgDownloadTaskId {
+    #[serde(with = "i64_to_string")]
+    pub task_id: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TgDownloadTask {
+    #[serde(with = "i64_to_string")]
+    pub task_id: i64,
+    #[serde(with = "i64_to_string")]
+    pub account_id: i64,
+    #[serde(with = "i64_to_string")]
+    pub peer_id: i64,
+    pub chat_type: String,
+    pub limit: u16,
+    pub order: String,
+    pub monitor: bool,
+    #[serde(with = "option_string_or_i64")]
+    pub template_id: Option<i64>,
+    pub template_name: Option<String>,
+    pub rules: TgTemplateRules,
+    #[serde(with = "option_string_or_i64")]
+    pub bot_id: Option<i64>,
+    pub target_chat_id: Option<String>,
+    pub target_chat_type: Option<String>,
+    pub media_types: Vec<String>,
+    pub caption_keywords: Vec<String>,
+    pub target_count: u32,
+    pub downloaded_count: u32,
+    pub deduplicated_count: u32,
+    pub status: String,
+    pub error: Option<String>,
+    pub current_message_id: Option<i32>,
+    pub current_file_name: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TgDownloadTaskList {
+    pub list: Vec<TgDownloadTask>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TgDownloadRecord {
+    pub record_id: u64,
+    pub message_id: i32,
+    pub file_name: String,
+    pub original_file_name: String,
+    pub local_path: Option<String>,
+    pub processed_path: Option<String>,
+    pub checksum: Option<String>,
+    pub checksum_algorithm: Option<String>,
+    pub published_message_ids: Vec<i32>,
+    pub media_type: String,
+    pub caption: String,
+    pub size: Option<u64>,
+    #[serde(with = "option_string_or_i64")]
+    pub grouped_id: Option<i64>,
+    pub reply_to_message_id: Option<i32>,
+    pub date: String,
+    pub status: String,
+    pub error: Option<String>,
+    pub deduplicated: bool,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TgDownloadTaskDetail {
+    pub task: TgDownloadTask,
+    pub records: Vec<TgDownloadRecord>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TgMediaItem {
+    pub message_id: i32,
+    pub file_name: String,
+    pub media_type: String,
+    pub size: Option<u64>,
+    #[serde(with = "option_string_or_i64")]
+    pub grouped_id: Option<i64>,
+    pub reply_to_message_id: Option<i32>,
+    pub caption: String,
+    pub date: String,
+    pub downloaded: bool,
+}

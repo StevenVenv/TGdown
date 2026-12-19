@@ -1,13 +1,13 @@
 use super::wechat_sdk::{material::amaterial::*, wechatclient::WeChatClient};
+use crate::model::prelude::*;
 use crate::model::wechat::model::{
     mwx_accounts::WxAccountsModel,
     mwx_materials::{
-        WxMaterialsAdd, WxMaterialsDel, WxMaterialsEdit, WxMaterialsModel, WxMaterialsSearch,
-        SyncMaterialsReq, MaterialCountReq, DeleteRemoteMediaReq, UploadTempMediaReq,
-        UploadPermanentMediaReq, UploadNewsReq,
+        DeleteRemoteMediaReq, MaterialCountReq, SyncMaterialsReq, UploadNewsReq,
+        UploadPermanentMediaReq, UploadTempMediaReq, WxMaterialsAdd, WxMaterialsDel,
+        WxMaterialsEdit, WxMaterialsModel, WxMaterialsSearch,
     },
 };
-use crate::model::prelude::*;
 use crate::service::prelude::*;
 
 /// 获取素材列表
@@ -45,7 +45,11 @@ pub async fn upload_temp_media(VJson(arg): VJson<UploadTempMediaReq>) -> impl In
             // 需要从本地路径读取文件上传
             let local_path = match find_local_file(arg.account_id).await {
                 Some(path) => path,
-                None => return ApiResponse::bad_request("未找到待上传的本地文件，请先通过Multipart上传文件".to_string()),
+                None => {
+                    return ApiResponse::bad_request(
+                        "未找到待上传的本地文件，请先通过Multipart上传文件".to_string(),
+                    )
+                }
             };
 
             let client = WeChatClient::new(mp.app_id, mp.app_secret);
@@ -100,13 +104,19 @@ pub async fn upload_temp_media(VJson(arg): VJson<UploadTempMediaReq>) -> impl In
 }
 
 /// 上传永久素材到微信服务器
-pub async fn upload_permanent_media(VJson(arg): VJson<UploadPermanentMediaReq>) -> impl IntoResponse {
+pub async fn upload_permanent_media(
+    VJson(arg): VJson<UploadPermanentMediaReq>,
+) -> impl IntoResponse {
     let account = WxAccountsModel::find_by_id(arg.account_id).await;
     match account {
         Ok(Some(mp)) => {
             let local_path = match find_local_file(arg.account_id).await {
                 Some(path) => path,
-                None => return ApiResponse::bad_request("未找到待上传的本地文件，请先通过Multipart上传文件".to_string()),
+                None => {
+                    return ApiResponse::bad_request(
+                        "未找到待上传的本地文件，请先通过Multipart上传文件".to_string(),
+                    )
+                }
             };
 
             let client = WeChatClient::new(mp.app_id, mp.app_secret);
@@ -176,17 +186,21 @@ pub async fn upload_news(VJson(arg): VJson<UploadNewsReq>) -> impl IntoResponse 
             let client = WeChatClient::new(mp.app_id, mp.app_secret);
 
             // 构建图文素材请求
-            let articles: Vec<NewsArticle> = arg.articles.iter().map(|item| NewsArticle {
-                thumb_media_id: item.thumb_media_id.clone(),
-                author: item.author.clone(),
-                title: item.title.clone(),
-                content: item.content.clone(),
-                content_source_url: item.content_source_url.clone(),
-                digest: item.digest.clone(),
-                show_cover_pic: item.show_cover_pic.map(|v| v as i64),
-                need_open_comment: item.need_open_comment.map(|v| v as i64),
-                only_fans_can_comment: item.only_fans_can_comment.map(|v| v as i64),
-            }).collect();
+            let articles: Vec<NewsArticle> = arg
+                .articles
+                .iter()
+                .map(|item| NewsArticle {
+                    thumb_media_id: item.thumb_media_id.clone(),
+                    author: item.author.clone(),
+                    title: item.title.clone(),
+                    content: item.content.clone(),
+                    content_source_url: item.content_source_url.clone(),
+                    digest: item.digest.clone(),
+                    show_cover_pic: item.show_cover_pic.map(|v| v as i64),
+                    need_open_comment: item.need_open_comment.map(|v| v as i64),
+                    only_fans_can_comment: item.only_fans_can_comment.map(|v| v as i64),
+                })
+                .collect();
 
             let result = client.upload_news(&articles).await;
             match result {
@@ -205,11 +219,24 @@ pub async fn upload_news(VJson(arg): VJson<UploadNewsReq>) -> impl IntoResponse 
                         height: None,
                         duration: None,
                         description: None,
-                        title: Some(arg.articles.first().map(|a| a.title.clone()).unwrap_or_default()),
+                        title: Some(
+                            arg.articles
+                                .first()
+                                .map(|a| a.title.clone())
+                                .unwrap_or_default(),
+                        ),
                         introduction: None,
-                        thumb_media_id: Some(arg.articles.first().map(|a| a.thumb_media_id.clone()).unwrap_or_default()),
+                        thumb_media_id: Some(
+                            arg.articles
+                                .first()
+                                .map(|a| a.thumb_media_id.clone())
+                                .unwrap_or_default(),
+                        ),
                         thumb_url: None,
-                        content_source_url: arg.articles.first().and_then(|a| a.content_source_url.clone()),
+                        content_source_url: arg
+                            .articles
+                            .first()
+                            .and_then(|a| a.content_source_url.clone()),
                         digest: arg.articles.first().and_then(|a| a.digest.clone()),
                         author: arg.articles.first().and_then(|a| a.author.clone()),
                         content: Some(serde_json::to_string(&arg.articles).unwrap_or_default()),
@@ -249,12 +276,21 @@ pub async fn sync_materials(VJson(arg): VJson<SyncMaterialsReq>) -> impl IntoRes
 
                     for item in &resp.item {
                         // 检查是否已存在
-                        if let Ok(Some(_)) = WxMaterialsModel::find_by_media_id(arg.account_id, &item.media_id).await {
+                        if let Ok(Some(_)) =
+                            WxMaterialsModel::find_by_media_id(arg.account_id, &item.media_id).await
+                        {
                             continue; // 跳过已存在的
                         }
 
-                        let (title, author, digest, content, content_source_url, thumb_media_id, url) =
-                            parse_material_item(item, &arg.media_type);
+                        let (
+                            title,
+                            author,
+                            digest,
+                            content,
+                            content_source_url,
+                            thumb_media_id,
+                            url,
+                        ) = parse_material_item(item, &arg.media_type);
 
                         let add_arg = WxMaterialsAdd {
                             account_id: arg.account_id,
@@ -336,7 +372,9 @@ pub async fn delete_remote_media(VJson(arg): VJson<DeleteRemoteMediaReq>) -> imp
             match result {
                 Ok(msg) => {
                     // 同步删除本地记录
-                    if let Ok(Some(local)) = WxMaterialsModel::find_by_media_id(arg.account_id, &arg.media_id).await {
+                    if let Ok(Some(local)) =
+                        WxMaterialsModel::find_by_media_id(arg.account_id, &arg.media_id).await
+                    {
                         let _ = WxMaterialsModel::del(WxMaterialsDel { id: local.id }).await;
                     }
                     ApiResponse::ok(&msg)
@@ -365,7 +403,12 @@ pub async fn upload_file(mut multipart: Multipart) -> impl IntoResponse {
                 // 生成保存路径
                 let upload_dir = "uploads/wx_materials".to_string();
                 let _ = std::fs::create_dir_all(&upload_dir);
-                let save_path = format!("{}/{}_{}", upload_dir, chrono::Utc::now().timestamp_millis(), file_name);
+                let save_path = format!(
+                    "{}/{}_{}",
+                    upload_dir,
+                    chrono::Utc::now().timestamp_millis(),
+                    file_name
+                );
 
                 std::fs::write(&save_path, &data).unwrap_or_else(|e| {
                     tracing::error!("保存上传文件失败: {}", e);
@@ -402,25 +445,54 @@ async fn find_local_file(_account_id: i64) -> Option<String> {
 fn parse_material_item(
     item: &MaterialItem,
     media_type: &str,
-) -> (Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>) {
+) -> (
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+) {
     match media_type {
         "news" => {
             // 图文素材 - 从 content 或 news_item 中提取
-            let news_item = item.content.as_ref()
+            let news_item = item
+                .content
+                .as_ref()
                 .and_then(|c| c.news_item.first().cloned())
-                .or_else(|| item.news_item.as_ref().and_then(|items| items.first().cloned()));
+                .or_else(|| {
+                    item.news_item
+                        .as_ref()
+                        .and_then(|items| items.first().cloned())
+                });
 
             (
                 news_item.as_ref().map(|n| n.title.clone()),
                 news_item.as_ref().and_then(|n| n.author.clone()),
                 news_item.as_ref().and_then(|n| n.digest.clone()),
                 news_item.as_ref().and_then(|n| n.content.clone()),
-                news_item.as_ref().and_then(|n| n.content_source_url.clone()),
+                news_item
+                    .as_ref()
+                    .and_then(|n| n.content_source_url.clone()),
                 news_item.as_ref().map(|n| n.thumb_media_id.clone()),
-                news_item.as_ref().and_then(|n| n.url.clone()).or(item.url.clone()),
+                news_item
+                    .as_ref()
+                    .and_then(|n| n.url.clone())
+                    .or(item.url.clone()),
             )
         }
-        "video" => {
+        "video" => (
+            item.name.clone(),
+            None,
+            None,
+            None,
+            None,
+            None,
+            item.url.clone(),
+        ),
+        _ => {
+            // image, voice, thumb
             (
                 item.name.clone(),
                 None,
@@ -430,10 +502,6 @@ fn parse_material_item(
                 None,
                 item.url.clone(),
             )
-        }
-        _ => {
-            // image, voice, thumb
-            (item.name.clone(), None, None, None, None, None, item.url.clone())
         }
     }
 }

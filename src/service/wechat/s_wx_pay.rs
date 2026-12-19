@@ -1,8 +1,12 @@
+use crate::model::wechat::model::mwx_pay_orders::{
+    WxPayOrdersAddReq, WxPayOrdersModel, WxPayOrdersSearch,
+};
+use crate::model::wechat::model::mwx_pay_refunds::{
+    WxPayRefundsAddReq, WxPayRefundsModel, WxPayRefundsSearch,
+};
 use crate::service::prelude::*;
-use crate::model::wechat::model::mwx_pay_orders::{WxPayOrdersModel, WxPayOrdersSearch, WxPayOrdersAddReq};
-use crate::model::wechat::model::mwx_pay_refunds::{WxPayRefundsModel, WxPayRefundsSearch, WxPayRefundsAddReq};
-use crate::service::wechat::wechat_sdk::pay::payclient::WechatPayClient;
 use crate::service::wechat::wechat_sdk::pay::apay::TradeType;
+use crate::service::wechat::wechat_sdk::pay::payclient::WechatPayClient;
 use validator::Validate;
 
 pub async fn list_orders(
@@ -23,7 +27,9 @@ pub async fn list_refunds(
 
 /// 创建支付订单 (统一下单)
 pub async fn create_order(VJson(arg): VJson<CreatePayOrderReq>) -> impl IntoResponse {
-    let account = crate::model::wechat::model::mwx_accounts::WxAccountsModel::find_by_id(arg.account_id).await;
+    let account =
+        crate::model::wechat::model::mwx_accounts::WxAccountsModel::find_by_id(arg.account_id)
+            .await;
     let account = match account {
         Ok(Some(a)) => a,
         Ok(None) => return ApiResponse::<String>::from_result(Err("公众号不存在".into())),
@@ -44,21 +50,23 @@ pub async fn create_order(VJson(arg): VJson<CreatePayOrderReq>) -> impl IntoResp
         _ => TradeType::Jsapi,
     };
 
-    let time_expire = arg.time_expire.map(|t| {
-        t.format("%Y%m%d%H%M%S").to_string()
-    });
+    let time_expire = arg
+        .time_expire
+        .map(|t| t.format("%Y%m%d%H%M%S").to_string());
 
-    let result = pay_client.unified_order(
-        &arg.body,
-        &arg.out_trade_no,
-        arg.total_fee,
-        arg.spbill_create_ip.as_deref().unwrap_or("127.0.0.1"),
-        &arg.notify_url,
-        &trade_type,
-        arg.openid.as_deref(),
-        arg.attach.as_deref(),
-        time_expire.as_deref(),
-    ).await;
+    let result = pay_client
+        .unified_order(
+            &arg.body,
+            &arg.out_trade_no,
+            arg.total_fee,
+            arg.spbill_create_ip.as_deref().unwrap_or("127.0.0.1"),
+            &arg.notify_url,
+            &trade_type,
+            arg.openid.as_deref(),
+            arg.attach.as_deref(),
+            time_expire.as_deref(),
+        )
+        .await;
 
     match result {
         Ok(resp) => {
@@ -98,7 +106,11 @@ pub async fn create_order(VJson(arg): VJson<CreatePayOrderReq>) -> impl IntoResp
             } else {
                 let err_code = resp.err_code.unwrap_or_default();
                 let err_desc = resp.err_code_des.unwrap_or_default();
-                ApiResponse::<String>::from_result(Err(format!("下单失败: {} - {}", err_code, err_desc).into()))
+                ApiResponse::<String>::from_result(Err(format!(
+                    "下单失败: {} - {}",
+                    err_code, err_desc
+                )
+                .into()))
             }
         }
         Err(e) => ApiResponse::<String>::from_result(Err(format!("下单请求失败: {}", e).into())),
@@ -107,7 +119,9 @@ pub async fn create_order(VJson(arg): VJson<CreatePayOrderReq>) -> impl IntoResp
 
 /// 查询订单状态
 pub async fn query_order(VJson(arg): VJson<QueryOrderReq>) -> impl IntoResponse {
-    let account = crate::model::wechat::model::mwx_accounts::WxAccountsModel::find_by_id(arg.account_id).await;
+    let account =
+        crate::model::wechat::model::mwx_accounts::WxAccountsModel::find_by_id(arg.account_id)
+            .await;
     let account = match account {
         Ok(Some(a)) => a,
         Ok(None) => return ApiResponse::<String>::from_result(Err("公众号不存在".into())),
@@ -120,10 +134,9 @@ pub async fn query_order(VJson(arg): VJson<QueryOrderReq>) -> impl IntoResponse 
         arg.api_key.clone(),
     );
 
-    let result = pay_client.order_query(
-        arg.out_trade_no.as_deref(),
-        arg.transaction_id.as_deref(),
-    ).await;
+    let result = pay_client
+        .order_query(arg.out_trade_no.as_deref(), arg.transaction_id.as_deref())
+        .await;
 
     match result {
         Ok(resp) => {
@@ -137,7 +150,8 @@ pub async fn query_order(VJson(arg): VJson<QueryOrderReq>) -> impl IntoResponse 
                         resp.trade_state_desc.clone(),
                         None,
                         None,
-                    ).await;
+                    )
+                    .await;
                 }
             }
             ApiResponse::from_result(Ok(serde_json::json!({
@@ -156,7 +170,9 @@ pub async fn query_order(VJson(arg): VJson<QueryOrderReq>) -> impl IntoResponse 
 
 /// 关闭订单
 pub async fn close_order(VJson(arg): VJson<CloseOrderReq>) -> impl IntoResponse {
-    let account = crate::model::wechat::model::mwx_accounts::WxAccountsModel::find_by_id(arg.account_id).await;
+    let account =
+        crate::model::wechat::model::mwx_accounts::WxAccountsModel::find_by_id(arg.account_id)
+            .await;
     let account = match account {
         Ok(Some(a)) => a,
         Ok(None) => return ApiResponse::<String>::from_result(Err("公众号不存在".into())),
@@ -181,7 +197,9 @@ pub async fn close_order(VJson(arg): VJson<CloseOrderReq>) -> impl IntoResponse 
 
 /// 申请退款
 pub async fn refund(VJson(arg): VJson<RefundReq>) -> impl IntoResponse {
-    let account = crate::model::wechat::model::mwx_accounts::WxAccountsModel::find_by_id(arg.account_id).await;
+    let account =
+        crate::model::wechat::model::mwx_accounts::WxAccountsModel::find_by_id(arg.account_id)
+            .await;
     let account = match account {
         Ok(Some(a)) => a,
         Ok(None) => return ApiResponse::<String>::from_result(Err("公众号不存在".into())),
@@ -194,14 +212,16 @@ pub async fn refund(VJson(arg): VJson<RefundReq>) -> impl IntoResponse {
         arg.api_key.clone(),
     );
 
-    let result = pay_client.refund(
-        &arg.out_trade_no,
-        &arg.out_refund_no,
-        arg.total_fee,
-        arg.refund_fee,
-        arg.refund_reason.as_deref(),
-        arg.notify_url.as_deref(),
-    ).await;
+    let result = pay_client
+        .refund(
+            &arg.out_trade_no,
+            &arg.out_refund_no,
+            arg.total_fee,
+            arg.refund_fee,
+            arg.refund_reason.as_deref(),
+            arg.notify_url.as_deref(),
+        )
+        .await;
 
     match result {
         Ok(resp) => {
@@ -230,21 +250,15 @@ pub async fn refund(VJson(arg): VJson<RefundReq>) -> impl IntoResponse {
 }
 
 /// 支付回调通知
-pub async fn pay_notify(
-    Path(account_id): Path<i64>,
-    body: String,
-) -> String {
-    let account = crate::model::wechat::model::mwx_accounts::WxAccountsModel::find_by_id(account_id).await;
+pub async fn pay_notify(Path(account_id): Path<i64>, body: String) -> String {
+    let account =
+        crate::model::wechat::model::mwx_accounts::WxAccountsModel::find_by_id(account_id).await;
     let _account = match account {
         Ok(Some(a)) => a,
         _ => return WechatPayClient::fail_response("Account not found"),
     };
 
-    let pay_client = WechatPayClient::new(
-        _account.app_id.clone(),
-        String::new(),
-        String::new(),
-    );
+    let pay_client = WechatPayClient::new(_account.app_id.clone(), String::new(), String::new());
 
     let notify = pay_client.parse_pay_notify(&body);
     match notify {
@@ -258,7 +272,8 @@ pub async fn pay_notify(
                         Some("支付成功".to_string()),
                         None,
                         None,
-                    ).await;
+                    )
+                    .await;
                 }
             }
             WechatPayClient::success_response()

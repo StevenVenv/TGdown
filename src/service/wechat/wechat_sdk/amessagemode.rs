@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::str::FromStr;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize,Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[repr(i8)]
 pub enum MessageMode {
     #[serde(rename = "plain")]
@@ -11,7 +11,7 @@ pub enum MessageMode {
     Compatible = 1,
     #[serde(rename = "encrypted")]
     Encrypted = 2,
-} 
+}
 
 impl std::fmt::Display for MessageMode {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -26,7 +26,7 @@ impl std::fmt::Display for MessageMode {
 impl FromStr for MessageMode {
     type Err = String;
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-         match s {
+        match s {
             "plain" => Ok(MessageMode::Plain),
             "compatible" => Ok(MessageMode::Compatible),
             "encrypted" => Ok(MessageMode::Encrypted),
@@ -43,7 +43,6 @@ impl MessageMode {
             MessageMode::Encrypted => "encrypted",
         }
     }
- 
 
     pub fn description(&self) -> &'static str {
         match self {

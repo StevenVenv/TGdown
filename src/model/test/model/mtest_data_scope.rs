@@ -99,13 +99,12 @@ impl TestDataScopeModel {
             owner_id: model.owner_id,
         };
 
-       
         let rec_scope = check_record_scope(
             db,
             &userinfo,
             RecordOp::Update {
                 old: old_scope,
-                new_dept_id: arg.dept_id, 
+                new_dept_id: arg.dept_id,
                 new_owner_id: arg.owner_id,
             },
         )
@@ -136,7 +135,7 @@ impl TestDataScopeModel {
             dept_id: model.dept_id,
             owner_id: model.owner_id,
         };
- 
+
         let _ = check_record_scope(db, &userinfo, RecordOp::Delete { old: old_scope }).await?;
 
         test_data_scope::Entity::delete_by_id(id).exec(db).await?;

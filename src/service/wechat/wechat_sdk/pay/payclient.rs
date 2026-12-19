@@ -71,10 +71,7 @@ impl WechatPayClient {
 
     /// 验证回调签名
     pub fn verify_sign(&self, params: &serde_json::Map<String, serde_json::Value>) -> bool {
-        let received_sign = params
-            .get("sign")
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
+        let received_sign = params.get("sign").and_then(|v| v.as_str()).unwrap_or("");
         let calculated_sign = self.sign(params);
         calculated_sign.eq_ignore_ascii_case(received_sign)
     }
@@ -95,25 +92,64 @@ impl WechatPayClient {
     ) -> Result<UnifiedOrderResponse> {
         let nonce_str = Self::generate_nonce_str();
         let mut params = serde_json::Map::new();
-        params.insert("appid".to_string(), serde_json::Value::String(self.app_id.clone()));
-        params.insert("mch_id".to_string(), serde_json::Value::String(self.mch_id.clone()));
-        params.insert("nonce_str".to_string(), serde_json::Value::String(nonce_str.clone()));
-        params.insert("sign_type".to_string(), serde_json::Value::String("MD5".to_string()));
-        params.insert("body".to_string(), serde_json::Value::String(body.to_string()));
-        params.insert("out_trade_no".to_string(), serde_json::Value::String(out_trade_no.to_string()));
-        params.insert("total_fee".to_string(), serde_json::Value::String(total_fee.to_string()));
-        params.insert("spbill_create_ip".to_string(), serde_json::Value::String(spbill_create_ip.to_string()));
-        params.insert("notify_url".to_string(), serde_json::Value::String(notify_url.to_string()));
-        params.insert("trade_type".to_string(), serde_json::Value::String(trade_type.as_str().to_string()));
+        params.insert(
+            "appid".to_string(),
+            serde_json::Value::String(self.app_id.clone()),
+        );
+        params.insert(
+            "mch_id".to_string(),
+            serde_json::Value::String(self.mch_id.clone()),
+        );
+        params.insert(
+            "nonce_str".to_string(),
+            serde_json::Value::String(nonce_str.clone()),
+        );
+        params.insert(
+            "sign_type".to_string(),
+            serde_json::Value::String("MD5".to_string()),
+        );
+        params.insert(
+            "body".to_string(),
+            serde_json::Value::String(body.to_string()),
+        );
+        params.insert(
+            "out_trade_no".to_string(),
+            serde_json::Value::String(out_trade_no.to_string()),
+        );
+        params.insert(
+            "total_fee".to_string(),
+            serde_json::Value::String(total_fee.to_string()),
+        );
+        params.insert(
+            "spbill_create_ip".to_string(),
+            serde_json::Value::String(spbill_create_ip.to_string()),
+        );
+        params.insert(
+            "notify_url".to_string(),
+            serde_json::Value::String(notify_url.to_string()),
+        );
+        params.insert(
+            "trade_type".to_string(),
+            serde_json::Value::String(trade_type.as_str().to_string()),
+        );
 
         if let Some(oid) = openid {
-            params.insert("openid".to_string(), serde_json::Value::String(oid.to_string()));
+            params.insert(
+                "openid".to_string(),
+                serde_json::Value::String(oid.to_string()),
+            );
         }
         if let Some(att) = attach {
-            params.insert("attach".to_string(), serde_json::Value::String(att.to_string()));
+            params.insert(
+                "attach".to_string(),
+                serde_json::Value::String(att.to_string()),
+            );
         }
         if let Some(te) = time_expire {
-            params.insert("time_expire".to_string(), serde_json::Value::String(te.to_string()));
+            params.insert(
+                "time_expire".to_string(),
+                serde_json::Value::String(te.to_string()),
+            );
         }
 
         let sign = self.sign(&params);
@@ -131,8 +167,8 @@ impl WechatPayClient {
             .await?;
 
         let body = response.text().await?;
-        let result: UnifiedOrderResponse = serde_xml_rs::from_str(&body)
-            .map_err(|e| format!("解析微信支付响应失败: {}", e))?;
+        let result: UnifiedOrderResponse =
+            serde_xml_rs::from_str(&body).map_err(|e| format!("解析微信支付响应失败: {}", e))?;
 
         Ok(result)
     }
@@ -145,16 +181,34 @@ impl WechatPayClient {
     ) -> Result<OrderQueryResponse> {
         let nonce_str = Self::generate_nonce_str();
         let mut params = serde_json::Map::new();
-        params.insert("appid".to_string(), serde_json::Value::String(self.app_id.clone()));
-        params.insert("mch_id".to_string(), serde_json::Value::String(self.mch_id.clone()));
-        params.insert("nonce_str".to_string(), serde_json::Value::String(nonce_str));
-        params.insert("sign_type".to_string(), serde_json::Value::String("MD5".to_string()));
+        params.insert(
+            "appid".to_string(),
+            serde_json::Value::String(self.app_id.clone()),
+        );
+        params.insert(
+            "mch_id".to_string(),
+            serde_json::Value::String(self.mch_id.clone()),
+        );
+        params.insert(
+            "nonce_str".to_string(),
+            serde_json::Value::String(nonce_str),
+        );
+        params.insert(
+            "sign_type".to_string(),
+            serde_json::Value::String("MD5".to_string()),
+        );
 
         if let Some(no) = out_trade_no {
-            params.insert("out_trade_no".to_string(), serde_json::Value::String(no.to_string()));
+            params.insert(
+                "out_trade_no".to_string(),
+                serde_json::Value::String(no.to_string()),
+            );
         }
         if let Some(txid) = transaction_id {
-            params.insert("transaction_id".to_string(), serde_json::Value::String(txid.to_string()));
+            params.insert(
+                "transaction_id".to_string(),
+                serde_json::Value::String(txid.to_string()),
+            );
         }
 
         let sign = self.sign(&params);
@@ -171,8 +225,8 @@ impl WechatPayClient {
             .await?;
 
         let body = response.text().await?;
-        let result: OrderQueryResponse = serde_xml_rs::from_str(&body)
-            .map_err(|e| format!("解析查询订单响应失败: {}", e))?;
+        let result: OrderQueryResponse =
+            serde_xml_rs::from_str(&body).map_err(|e| format!("解析查询订单响应失败: {}", e))?;
 
         Ok(result)
     }
@@ -181,11 +235,26 @@ impl WechatPayClient {
     pub async fn close_order(&self, out_trade_no: &str) -> Result<CloseOrderResponse> {
         let nonce_str = Self::generate_nonce_str();
         let mut params = serde_json::Map::new();
-        params.insert("appid".to_string(), serde_json::Value::String(self.app_id.clone()));
-        params.insert("mch_id".to_string(), serde_json::Value::String(self.mch_id.clone()));
-        params.insert("nonce_str".to_string(), serde_json::Value::String(nonce_str));
-        params.insert("sign_type".to_string(), serde_json::Value::String("MD5".to_string()));
-        params.insert("out_trade_no".to_string(), serde_json::Value::String(out_trade_no.to_string()));
+        params.insert(
+            "appid".to_string(),
+            serde_json::Value::String(self.app_id.clone()),
+        );
+        params.insert(
+            "mch_id".to_string(),
+            serde_json::Value::String(self.mch_id.clone()),
+        );
+        params.insert(
+            "nonce_str".to_string(),
+            serde_json::Value::String(nonce_str),
+        );
+        params.insert(
+            "sign_type".to_string(),
+            serde_json::Value::String("MD5".to_string()),
+        );
+        params.insert(
+            "out_trade_no".to_string(),
+            serde_json::Value::String(out_trade_no.to_string()),
+        );
 
         let sign = self.sign(&params);
         params.insert("sign".to_string(), serde_json::Value::String(sign));
@@ -201,8 +270,8 @@ impl WechatPayClient {
             .await?;
 
         let body = response.text().await?;
-        let result: CloseOrderResponse = serde_xml_rs::from_str(&body)
-            .map_err(|e| format!("解析关闭订单响应失败: {}", e))?;
+        let result: CloseOrderResponse =
+            serde_xml_rs::from_str(&body).map_err(|e| format!("解析关闭订单响应失败: {}", e))?;
 
         Ok(result)
     }
@@ -219,20 +288,50 @@ impl WechatPayClient {
     ) -> Result<RefundResponse> {
         let nonce_str = Self::generate_nonce_str();
         let mut params = serde_json::Map::new();
-        params.insert("appid".to_string(), serde_json::Value::String(self.app_id.clone()));
-        params.insert("mch_id".to_string(), serde_json::Value::String(self.mch_id.clone()));
-        params.insert("nonce_str".to_string(), serde_json::Value::String(nonce_str));
-        params.insert("sign_type".to_string(), serde_json::Value::String("MD5".to_string()));
-        params.insert("out_trade_no".to_string(), serde_json::Value::String(out_trade_no.to_string()));
-        params.insert("out_refund_no".to_string(), serde_json::Value::String(out_refund_no.to_string()));
-        params.insert("total_fee".to_string(), serde_json::Value::String(total_fee.to_string()));
-        params.insert("refund_fee".to_string(), serde_json::Value::String(refund_fee.to_string()));
+        params.insert(
+            "appid".to_string(),
+            serde_json::Value::String(self.app_id.clone()),
+        );
+        params.insert(
+            "mch_id".to_string(),
+            serde_json::Value::String(self.mch_id.clone()),
+        );
+        params.insert(
+            "nonce_str".to_string(),
+            serde_json::Value::String(nonce_str),
+        );
+        params.insert(
+            "sign_type".to_string(),
+            serde_json::Value::String("MD5".to_string()),
+        );
+        params.insert(
+            "out_trade_no".to_string(),
+            serde_json::Value::String(out_trade_no.to_string()),
+        );
+        params.insert(
+            "out_refund_no".to_string(),
+            serde_json::Value::String(out_refund_no.to_string()),
+        );
+        params.insert(
+            "total_fee".to_string(),
+            serde_json::Value::String(total_fee.to_string()),
+        );
+        params.insert(
+            "refund_fee".to_string(),
+            serde_json::Value::String(refund_fee.to_string()),
+        );
 
         if let Some(desc) = refund_desc {
-            params.insert("refund_desc".to_string(), serde_json::Value::String(desc.to_string()));
+            params.insert(
+                "refund_desc".to_string(),
+                serde_json::Value::String(desc.to_string()),
+            );
         }
         if let Some(url) = notify_url {
-            params.insert("notify_url".to_string(), serde_json::Value::String(url.to_string()));
+            params.insert(
+                "notify_url".to_string(),
+                serde_json::Value::String(url.to_string()),
+            );
         }
 
         let sign = self.sign(&params);
@@ -251,8 +350,8 @@ impl WechatPayClient {
             .await?;
 
         let body = response.text().await?;
-        let result: RefundResponse = serde_xml_rs::from_str(&body)
-            .map_err(|e| format!("解析退款响应失败: {}", e))?;
+        let result: RefundResponse =
+            serde_xml_rs::from_str(&body).map_err(|e| format!("解析退款响应失败: {}", e))?;
 
         Ok(result)
     }
@@ -264,11 +363,26 @@ impl WechatPayClient {
         let package = format!("prepay_id={}", prepay_id);
 
         let mut params = serde_json::Map::new();
-        params.insert("appId".to_string(), serde_json::Value::String(self.app_id.clone()));
-        params.insert("timeStamp".to_string(), serde_json::Value::String(timestamp.clone()));
-        params.insert("nonceStr".to_string(), serde_json::Value::String(nonce_str.clone()));
-        params.insert("package".to_string(), serde_json::Value::String(package.clone()));
-        params.insert("signType".to_string(), serde_json::Value::String("MD5".to_string()));
+        params.insert(
+            "appId".to_string(),
+            serde_json::Value::String(self.app_id.clone()),
+        );
+        params.insert(
+            "timeStamp".to_string(),
+            serde_json::Value::String(timestamp.clone()),
+        );
+        params.insert(
+            "nonceStr".to_string(),
+            serde_json::Value::String(nonce_str.clone()),
+        );
+        params.insert(
+            "package".to_string(),
+            serde_json::Value::String(package.clone()),
+        );
+        params.insert(
+            "signType".to_string(),
+            serde_json::Value::String("MD5".to_string()),
+        );
 
         let sign = self.sign(&params);
 
@@ -285,29 +399,35 @@ impl WechatPayClient {
 
     /// 解析支付回调通知
     pub fn parse_pay_notify(&self, xml: &str) -> Result<PayNotify> {
-        let notify: PayNotify = serde_xml_rs::from_str(xml)
-            .map_err(|e| format!("解析支付回调XML失败: {}", e))?;
+        let notify: PayNotify =
+            serde_xml_rs::from_str(xml).map_err(|e| format!("解析支付回调XML失败: {}", e))?;
         Ok(notify)
     }
 
     /// 解析退款回调通知
     pub fn parse_refund_notify(&self, xml: &str) -> Result<RefundNotify> {
         // 退款回调的加密信息需要解密，这里先做基本解析
-        let notify: RefundNotify = serde_xml_rs::from_str(xml)
-            .map_err(|e| format!("解析退款回调XML失败: {}", e))?;
+        let notify: RefundNotify =
+            serde_xml_rs::from_str(xml).map_err(|e| format!("解析退款回调XML失败: {}", e))?;
         Ok(notify)
     }
 
     /// 生成成功响应XML
     pub fn success_response() -> String {
         let resp = NotifyResponse::success();
-        serde_xml_rs::to_string(&resp).unwrap_or_else(|_| "<xml><return_code>SUCCESS</return_code></xml>".to_string())
+        serde_xml_rs::to_string(&resp)
+            .unwrap_or_else(|_| "<xml><return_code>SUCCESS</return_code></xml>".to_string())
     }
 
     /// 生成失败响应XML
     pub fn fail_response(msg: &str) -> String {
         let resp = NotifyResponse::fail(msg);
-        serde_xml_rs::to_string(&resp).unwrap_or_else(|_| format!("<xml><return_code>FAIL</return_code><return_msg>{}</return_msg></xml>", msg))
+        serde_xml_rs::to_string(&resp).unwrap_or_else(|_| {
+            format!(
+                "<xml><return_code>FAIL</return_code><return_msg>{}</return_msg></xml>",
+                msg
+            )
+        })
     }
 
     /// 将 Map 转换为 XML 字符串

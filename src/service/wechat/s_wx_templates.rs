@@ -1,9 +1,9 @@
-use crate::service::prelude::*;
-use crate::model::wechat::model::mwx_templates::{
-    WxTemplatesModel, WxTemplatesAdd, WxTemplatesEdit, WxTemplatesSearch, WxTemplatesDel,
-};
-use crate::service::wechat::wechat_sdk::wechatclient::WeChatClient;
 use crate::model::wechat::args::awx_template_logs::WxTemplateLogsSearch;
+use crate::model::wechat::model::mwx_templates::{
+    WxTemplatesAdd, WxTemplatesDel, WxTemplatesEdit, WxTemplatesModel, WxTemplatesSearch,
+};
+use crate::service::prelude::*;
+use crate::service::wechat::wechat_sdk::wechatclient::WeChatClient;
 use validator::Validate;
 
 pub async fn list_tree(
@@ -31,7 +31,9 @@ pub async fn delete(VQuery(arg): VQuery<WxTemplatesDel>) -> impl IntoResponse {
 
 /// 从微信服务器同步模板列表
 pub async fn sync_templates(VJson(arg): VJson<SyncTemplatesReq>) -> impl IntoResponse {
-    let account = crate::model::wechat::model::mwx_accounts::WxAccountsModel::find_by_id(arg.account_id).await;
+    let account =
+        crate::model::wechat::model::mwx_accounts::WxAccountsModel::find_by_id(arg.account_id)
+            .await;
     let account = match account {
         Ok(Some(a)) => a,
         Ok(None) => return ApiResponse::<String>::from_result(Err("公众号不存在".into())),
@@ -48,7 +50,9 @@ pub async fn sync_templates(VJson(arg): VJson<SyncTemplatesReq>) -> impl IntoRes
 
 /// 发送模板消息
 pub async fn send_template(VJson(arg): VJson<SendTemplateReq>) -> impl IntoResponse {
-    let account = crate::model::wechat::model::mwx_accounts::WxAccountsModel::find_by_id(arg.account_id).await;
+    let account =
+        crate::model::wechat::model::mwx_accounts::WxAccountsModel::find_by_id(arg.account_id)
+            .await;
     let account = match account {
         Ok(Some(a)) => a,
         Ok(None) => return ApiResponse::<String>::from_result(Err("公众号不存在".into())),
@@ -57,16 +61,20 @@ pub async fn send_template(VJson(arg): VJson<SendTemplateReq>) -> impl IntoRespo
 
     let client = WeChatClient::new(account.app_id.clone(), account.app_secret.clone());
 
-    let result = client.send_template_message(
-        &arg.openid,
-        &arg.template_id,
-        &arg.template_data,
-        arg.url.as_deref(),
-    ).await;
+    let result = client
+        .send_template_message(
+            &arg.openid,
+            &arg.template_id,
+            &arg.template_data,
+            arg.url.as_deref(),
+        )
+        .await;
 
     match result {
         Ok(v) => ApiResponse::from_result(Ok(v)),
-        Err(e) => ApiResponse::<String>::from_result(Err(format!("发送模板消息失败: {}", e).into())),
+        Err(e) => {
+            ApiResponse::<String>::from_result(Err(format!("发送模板消息失败: {}", e).into()))
+        }
     }
 }
 
@@ -75,7 +83,9 @@ pub async fn list_logs(
     VQuery(arg): VQuery<PageParams>,
     VQuery(search): VQuery<WxTemplateLogsSearch>,
 ) -> impl IntoResponse {
-    let rlist = crate::model::wechat::model::mwx_template_logs::WxTemplateLogsModel::list(arg, search).await;
+    let rlist =
+        crate::model::wechat::model::mwx_template_logs::WxTemplateLogsModel::list(arg, search)
+            .await;
     ApiResponse::from_result(rlist)
 }
 

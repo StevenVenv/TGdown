@@ -4,6 +4,160 @@ use super::entity::sys_role_menu;
 use crate::model::prelude::*;
 
 impl SysMenuModel {
+    /// Keep the Telegram settings entry as one page while preserving the
+    /// existing feature components behind its tabs. This is idempotent so
+    /// older databases are upgraded automatically on application startup.
+    pub async fn normalize_tg_download_menu() -> Result<()> {
+        let db = DB().await;
+        let Some(parent) = sys_menu::Entity::find()
+            .filter(sys_menu::Column::Name.eq("TgDownload"))
+            .one(db)
+            .await?
+        else {
+            return Ok(());
+        };
+
+        if let Some(app_menu) = sys_menu::Entity::find()
+            .filter(sys_menu::Column::Pid.eq(parent.id))
+            .filter(sys_menu::Column::Name.eq("TgAppConfig"))
+            .one(db)
+            .await?
+        {
+            let mut active: ActiveModel = app_menu.into();
+            active.title = Set("账号设置".to_string());
+            active.name = Set(Some("TgAccountSettings".to_string()));
+            active.path = Set(Some("account-settings".to_string()));
+            active.component = Set(Some("views/Tg/AccountSettings/AccountSettings".to_string()));
+            active.order = Set(0);
+            active.hidden = Set("0".to_string());
+            active.updated_at = Set(Some(Local::now().naive_local()));
+            active.update(db).await?;
+        }
+
+        sys_menu::Entity::update_many()
+            .col_expr(sys_menu::Column::Hidden, Expr::value("1"))
+            .col_expr(
+                sys_menu::Column::UpdatedAt,
+                Expr::value(Local::now().naive_local()),
+            )
+            .filter(sys_menu::Column::Pid.eq(parent.id))
+            .filter(sys_menu::Column::Name.is_in(["TgUser", "TgBot", "TgProxy"]))
+            .exec(db)
+            .await?;
+
+        let media_id = 7600000000000000006_i64;
+        if sys_menu::Entity::find_by_id(media_id)
+            .one(db)
+            .await?
+            .is_none()
+        {
+            let now = Local::now().naive_local();
+            sys_menu::Entity::insert(ActiveModel {
+                id: Set(media_id),
+                name: Set(Some("TgDownloadMedia".to_string())),
+                title: Set("媒体下载".to_string()),
+                pid: Set(parent.id),
+                order: Set(1),
+                path: Set(Some("download".to_string())),
+                component: Set(Some("views/Tg/Download/Download".to_string())),
+                menu_type: Set("C".to_string()),
+                hidden: Set("0".to_string()),
+                status: Set("0".to_string()),
+                no_cache: Set("0".to_string()),
+                active_menu: Set("0".to_string()),
+                always_show: Set("0".to_string()),
+                breadcrumb: Set("1".to_string()),
+                affix: Set("0".to_string()),
+                no_tags_view: Set("0".to_string()),
+                can_to: Set("0".to_string()),
+                icon: Set(Some("#".to_string())),
+                created_at: Set(Some(now)),
+                updated_at: Set(Some(now)),
+                ..Default::default()
+            })
+            .exec(db)
+            .await?;
+        }
+        let role_id = 1_i64;
+        if sys_role_menu::Entity::find_by_id((role_id, media_id))
+            .one(db)
+            .await?
+            .is_none()
+        {
+            sys_role_menu::Entity::insert(sys_role_menu::ActiveModel {
+                role_id: Set(role_id),
+                menu_id: Set(media_id),
+            })
+            .exec(db)
+            .await?;
+        }
+
+        let templates_id = 7600000000000000007_i64;
+        if sys_menu::Entity::find_by_id(templates_id)
+            .one(db)
+            .await?
+            .is_none()
+        {
+            let now = Local::now().naive_local();
+            sys_menu::Entity::insert(ActiveModel {
+                id: Set(templates_id),
+                name: Set(Some("TgDownloadTemplates".to_string())),
+                title: Set("任务模板".to_string()),
+                pid: Set(parent.id),
+                order: Set(2),
+                path: Set(Some("download-templates".to_string())),
+                component: Set(Some(
+                    "views/Tg/DownloadTemplates/DownloadTemplates".to_string(),
+                )),
+                menu_type: Set("C".to_string()),
+                hidden: Set("0".to_string()),
+                status: Set("0".to_string()),
+                no_cache: Set("0".to_string()),
+                active_menu: Set("0".to_string()),
+                always_show: Set("0".to_string()),
+                breadcrumb: Set("1".to_string()),
+                affix: Set("0".to_string()),
+                no_tags_view: Set("0".to_string()),
+                can_to: Set("0".to_string()),
+                icon: Set(Some("#".to_string())),
+                created_at: Set(Some(now)),
+                updated_at: Set(Some(now)),
+                ..Default::default()
+            })
+            .exec(db)
+            .await?;
+        }
+        if sys_role_menu::Entity::find_by_id((role_id, templates_id))
+            .one(db)
+            .await?
+            .is_none()
+        {
+            sys_role_menu::Entity::insert(sys_role_menu::ActiveModel {
+                role_id: Set(role_id),
+                menu_id: Set(templates_id),
+            })
+            .exec(db)
+            .await?;
+        }
+
+        if let Some(template_menu) = sys_menu::Entity::find_by_id(templates_id).one(db).await? {
+            let mut active: ActiveModel = template_menu.into();
+            active.title = Set("任务模板".to_string());
+            active.name = Set(Some("TgDownloadTemplates".to_string()));
+            active.path = Set(Some("download-templates".to_string()));
+            active.component = Set(Some(
+                "views/Tg/DownloadTemplates/DownloadTemplates".to_string(),
+            ));
+            active.order = Set(2);
+            active.hidden = Set("0".to_string());
+            active.status = Set("0".to_string());
+            active.updated_at = Set(Some(Local::now().naive_local()));
+            active.update(db).await?;
+        }
+
+        Ok(())
+    }
+
     pub async fn list(arg: PageParams) -> Result<ListData<MenuResp>> {
         let page_num = arg.page_num.unwrap_or(1);
         let page_per_size = arg.page_size.unwrap_or(10);
