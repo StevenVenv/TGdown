@@ -1,0 +1,66 @@
+import request from '@/axios'
+
+export enum TgLoginApi {
+  Do = '/tg/login/do',
+  Groups = '/tg/login/groups',
+  GroupAvatar = '/tg/login/groups/avatar',
+  Profile = '/tg/login/profile'
+}
+
+export type LoginMethod = 'phone' | 'qr' | 'session'
+
+export interface TgLoginParams {
+  id: string
+  method: LoginMethod | 'password'
+  phone?: string
+  code?: string
+  password?: string
+  qr_token?: string
+  session_data?: string
+}
+
+export interface TgLoginResult {
+  /** need_code | need_password | need_qr | success */
+  step: 'need_code' | 'need_password' | 'need_qr' | 'success'
+  message: string
+  qr_url?: string | null
+  qr_token?: string | null
+  expires_in?: number | null
+  hint?: string | null
+  username?: string | null
+  user_id?: string | null
+}
+
+export interface TgChatItem {
+  peer_id: string
+  chat_type: string
+  title: string
+  username: string
+  joined: boolean
+  avatar_data_url?: string | null
+}
+
+export interface TgProfile {
+  avatar_data_url: string | null
+}
+
+export const DoTgLogin = (data: TgLoginParams): Promise<IResponse<TgLoginResult>> => {
+  // TG RPC 可能需要等待网络/代理恢复，使用比普通 API 更长的等待窗口。
+  return request.post({ url: TgLoginApi.Do, data, timeout: 45000 })
+}
+
+export const GetTgGroups = (params: { id: string }): Promise<IResponse<TgChatItem[]>> => {
+  return request.get({ url: TgLoginApi.Groups, params, timeout: 30000 })
+}
+
+export const GetTgGroupAvatar = (params: {
+  id: string
+  peer_id: string
+  chat_type: string
+}): Promise<IResponse<string | null>> => {
+  return request.get({ url: TgLoginApi.GroupAvatar, params, timeout: 15000 })
+}
+
+export const GetTgProfile = (params: { id: string }): Promise<IResponse<TgProfile>> => {
+  return request.get({ url: TgLoginApi.Profile, params, timeout: 15000 })
+}

@@ -1,0 +1,257 @@
+import request from '@/axios'
+
+export enum TgDownloadApi {
+  Scan = '/tg/download/scan',
+  Download = '/tg/download/download',
+  Tasks = '/tg/download/tasks',
+  CreateTask = '/tg/download/tasks/create',
+  DeleteTask = '/tg/download/tasks/delete',
+  PauseTask = '/tg/download/tasks/pause',
+  ResumeTask = '/tg/download/tasks/resume',
+  TaskDetail = '/tg/download/tasks/detail',
+  Templates = '/tg/download/templates',
+  SaveTemplate = '/tg/download/templates/save',
+  DeleteTemplate = '/tg/download/templates/delete',
+  KeywordLibraries = '/tg/download/keyword-libraries',
+  SaveKeywordLibrary = '/tg/download/keyword-libraries/save',
+  DeleteKeywordLibrary = '/tg/download/keyword-libraries/delete'
+}
+
+export interface TgMediaItem {
+  message_id: number
+  file_name: string
+  media_type: string
+  size?: number | null
+  grouped_id?: string | null
+  reply_to_message_id?: number | null
+  caption: string
+  date: string
+  downloaded: boolean
+}
+
+export interface TgMediaQuery {
+  account_id: string
+  peer_id: string
+  chat_type: string
+  limit?: number
+  /** desc (newest to oldest) is the server default; asc reverses the recent batch. */
+  order?: 'asc' | 'desc'
+  /** Compatibility alias for asc when set to true. */
+  reverse?: boolean
+}
+
+export interface TgDownloadTask {
+  task_id: string
+  account_id: string
+  peer_id: string
+  chat_type: string
+  limit: number
+  order: 'asc' | 'desc'
+  monitor: boolean
+  template_id?: string | null
+  template_name?: string | null
+  rules?: TgTemplateRules | null
+  media_types?: string[]
+  caption_keywords?: string[]
+  status: string
+  error?: string | null
+  created_at: string
+  target_count?: number
+  downloaded_count?: number
+  deduplicated_count?: number
+  current_message_id?: number | null
+  current_file_name?: string | null
+}
+
+export type TgDownloadRecordStatus =
+  'pending' | 'downloading' | 'downloaded' | 'skipped' | 'failed' | string
+
+export interface TgDownloadRecord {
+  message_id: number
+  file_name: string
+  media_type: string
+  caption?: string
+  size?: number | null
+  grouped_id?: string | null
+  reply_to_message_id?: number | null
+  date: string
+  status: TgDownloadRecordStatus
+  error?: string | null
+  deduplicated: boolean
+  created_at: string
+  original_file_name?: string | null
+  local_path?: string | null
+  checksum?: string | null
+  processed_path?: string | null
+  publish_status?: string | null
+  published_message_ids?: number[]
+}
+
+export interface TgDownloadTaskDetail {
+  task: TgDownloadTask
+  records: TgDownloadRecord[]
+}
+
+export interface TgDownloadTaskPayload extends TgMediaQuery {
+  monitor: boolean
+  template_id?: string
+  upload_account_id?: string
+  bot_id?: string
+  target_chat_id?: string
+  target_chat_type?: string
+}
+
+export interface TgDownloadTemplate {
+  id: string
+  name: string
+  remark?: string | null
+  initial_limit: number
+  order: 'asc' | 'desc'
+  media_types: string[]
+  caption_keywords: string[]
+  rules?: TgTemplateRules | null
+  created_at: string
+  updated_at: string
+}
+
+export type TgDownloadTemplatePayload = Omit<
+  TgDownloadTemplate,
+  'id' | 'created_at' | 'updated_at'
+> & { id?: string }
+
+export interface TgCaptionReplacement {
+  from: string
+  to: string
+}
+
+export interface TgKeywordLibrary {
+  id: string
+  name: string
+  keywords: string[]
+  created_at: string
+  updated_at: string
+}
+
+export interface TgTemplateRules {
+  version: 1
+  download_mode: 'history' | 'monitor' | 'both'
+  backfill_mode?: 'count' | 'all' | 'date'
+  backfill_date?: string | null
+  group_mode: 'auto' | 'album' | 'message'
+  keyword_scope: 'group' | 'message'
+  include_album_siblings: boolean
+  exclude_keywords: string[]
+  min_size_mb: number
+  max_size_mb: number
+  filename_mode: 'original' | 'template'
+  filename_template: string
+  video_mode: 'original' | 'remux' | 'transcode'
+  video_width: number
+  video_crf: number
+  image_format: 'original' | 'jpg' | 'png' | 'webp'
+  image_quality: number
+  image_max_width: number
+  checksum: 'none' | 'sha256' | 'md5'
+  checksum_mode?: 'none' | 'record' | 'sha256' | 'md5'
+  checksum_rewrite?: boolean
+  cleanup_local_files?: boolean
+  keyword_library_id?: string | null
+  block_links?: boolean
+  caption_mode: 'original' | 'template'
+  caption_template: string
+  caption_replacements: TgCaptionReplacement[]
+  hashtag_mode?: 'preserve' | 'remove' | 'only' | 'normalize'
+  upload_mode?: 'account' | 'bot'
+  cover_source: 'original' | 'video' | 'auto' | 'none'
+  cover_layout?: 'landscape' | 'square' | 'portrait' | 'original'
+  cover_count: number
+  publish_mode: 'none' | 'album' | 'individual' | 'cover_reply' | 'text_reply' | 'forward'
+  video_send_mode: 'video' | 'document'
+  image_send_mode: 'photo' | 'document'
+  bot_api_url: string
+  send_interval_secs: number
+  retry_limit: number
+  /** Generate and publish a short preview for every downloaded video. */
+  preview_enabled?: boolean
+  preview_duration_secs?: number
+  preview_frame_count?: number
+  preview_account_id?: string | null
+  preview_target_chat_id?: string | null
+  preview_target_chat_type?: 'group' | 'supergroup' | 'channel' | null
+  preview_caption_mode?: 'original' | 'none'
+  preview_send_interval_secs?: number
+  frame_mode?: 'count' | 'interval'
+  frame_interval_secs?: number
+}
+
+export const ScanTgMedia = (data: TgMediaQuery) =>
+  request.post<IResponse<{ list: TgMediaItem[] }>>({
+    url: TgDownloadApi.Scan,
+    data,
+    timeout: 120000
+  })
+
+export const DownloadTgMedia = (data: TgMediaQuery & { message_id: number; file_name?: string }) =>
+  request.post<IResponse<TgMediaItem>>({ url: TgDownloadApi.Download, data, timeout: 120000 })
+
+export const GetTgDownloadTasks = () =>
+  request.get<IResponse<{ list: TgDownloadTask[] }>>({ url: TgDownloadApi.Tasks, timeout: 15000 })
+
+export const CreateTgDownloadTask = (data: TgDownloadTaskPayload) =>
+  request.post<IResponse<TgDownloadTask>>({ url: TgDownloadApi.CreateTask, data, timeout: 30000 })
+
+export const DeleteTgDownloadTask = (params: { task_id: string }) =>
+  request.delete<IResponse<unknown>>({ url: TgDownloadApi.DeleteTask, params, timeout: 15000 })
+
+export const PauseTgDownloadTask = (data: { task_id: string }) =>
+  request.post<IResponse<TgDownloadTask>>({ url: TgDownloadApi.PauseTask, data, timeout: 15000 })
+
+export const ResumeTgDownloadTask = (data: { task_id: string }) =>
+  request.post<IResponse<TgDownloadTask>>({ url: TgDownloadApi.ResumeTask, data, timeout: 15000 })
+
+export const GetTgDownloadTaskDetail = (params: { task_id: string }) =>
+  request.get<IResponse<TgDownloadTaskDetail>>({
+    url: TgDownloadApi.TaskDetail,
+    params,
+    timeout: 15000
+  })
+
+export const GetTgDownloadTemplates = () =>
+  request.get<IResponse<{ list: TgDownloadTemplate[] }>>({
+    url: TgDownloadApi.Templates,
+    timeout: 15000
+  })
+
+export const SaveTgDownloadTemplate = (data: TgDownloadTemplatePayload) =>
+  request.post<IResponse<TgDownloadTemplate>>({
+    url: TgDownloadApi.SaveTemplate,
+    data,
+    timeout: 15000
+  })
+
+export const DeleteTgDownloadTemplate = (params: { id: string }) =>
+  request.delete<IResponse<unknown>>({
+    url: TgDownloadApi.DeleteTemplate,
+    params,
+    timeout: 15000
+  })
+
+export const GetTgKeywordLibraries = () =>
+  request.get<IResponse<{ list: TgKeywordLibrary[] }>>({
+    url: TgDownloadApi.KeywordLibraries,
+    timeout: 15000
+  })
+
+export const SaveTgKeywordLibrary = (data: { id?: string; name: string; keywords: string[] }) =>
+  request.post<IResponse<TgKeywordLibrary>>({
+    url: TgDownloadApi.SaveKeywordLibrary,
+    data,
+    timeout: 15000
+  })
+
+export const DeleteTgKeywordLibrary = (params: { id: string }) =>
+  request.delete<IResponse<unknown>>({
+    url: TgDownloadApi.DeleteKeywordLibrary,
+    params,
+    timeout: 15000
+  })
