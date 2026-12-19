@@ -8,6 +8,7 @@ use crate::common::error::{Error, Result};
 use crate::model::tg::args::atg_download::{TgDownloadRecord, TgDownloadTask};
 use crate::model::tg::model::mtg_account::TgAccountModel;
 use crate::model::tg::model::mtg_proxy::TgProxyModel;
+use crate::service::tg::account_publish::{self as account_publish, AccountUploadItem};
 use image::{imageops::FilterType, ImageFormat, ImageReader};
 use reqwest::multipart::{Form, Part};
 use serde_json::{json, Value};
@@ -30,12 +31,22 @@ pub struct MediaResult {
     pub checksum: Option<String>,
     pub checksum_algorithm: Option<String>,
     pub published_message_ids: Vec<i32>,
+    pub publish_root_message_id: Option<i32>,
+    pub cover_published: bool,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct PipelineResult {
     pub updates: Vec<MediaResult>,
     pub root_message_id: Option<i32>,
+    pub error: Option<String>,
+}
+
+struct PublishProgress {
+    root_message_id: Option<i32>,
+    published_message_ids: Vec<Vec<i32>>,
+    error: Option<String>,
+    cover_published: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -747,6 +758,130 @@ async fn send_album(
         .collect()
 }
 
+enum Publisher {
+    Account,
+    BotApi {
+        client: reqwest::Client,
+        api_url: String,
+        token: String,
+    },
+}
+
+fn account_upload_item(
+    item: &PreparedMedia,
+    rules: &crate::model::tg::args::atg_download_template::TgTemplateRules,
+) -> AccountUploadItem {
+    let send_mode = match item.media_type.as_str() {
+        "video" => rules.video_send_mode.as_str(),
+        "image" => rules.image_send_mode.as_str(),
+        _ => "document",
+    };
+    AccountUploadItem {
+        path: item.processed_path.to_string_lossy().into_owned(),
+        file_name: item.file_name.clone(),
+        media_type: item.media_type.clone(),
+        caption: item.caption.clone(),
+        send_mode: send_mode.to_string(),
+    }
+}
+
+async fn publish_text(
+    publisher: &Publisher,
+    account_id: i64,
+    chat_id: &str,
+    chat_type: &str,
+    text: &str,
+    reply_to: Option<i32>,
+) -> Result<i32> {
+    match publisher {
+        Publisher::Account => {
+            account_publish::send_account_text(account_id, chat_id, chat_type, text, reply_to).await
+        }
+        Publisher::BotApi {
+            client,
+            api_url,
+            token,
+        } => send_text(client, api_url, token, chat_id, text, reply_to).await,
+    }
+}
+
+async fn publish_one(
+    publisher: &Publisher,
+    account_id: i64,
+    chat_id: &str,
+    chat_type: &str,
+    item: &PreparedMedia,
+    caption: &str,
+    reply_to: Option<i32>,
+    rules: &crate::model::tg::args::atg_download_template::TgTemplateRules,
+) -> Result<i32> {
+    match publisher {
+        Publisher::Account => {
+            let upload_item = account_upload_item(item, rules);
+            account_publish::send_account_one(
+                account_id,
+                chat_id,
+                chat_type,
+                &upload_item,
+                caption,
+                reply_to,
+                "document",
+            )
+            .await
+        }
+        Publisher::BotApi {
+            client,
+            api_url,
+            token,
+        } => {
+            send_one(
+                client, api_url, token, chat_id, item, caption, reply_to, rules,
+            )
+            .await
+        }
+    }
+}
+
+async fn publish_album(
+    publisher: &Publisher,
+    account_id: i64,
+    chat_id: &str,
+    chat_type: &str,
+    items: &[PreparedMedia],
+    caption: &str,
+    reply_to: Option<i32>,
+    rules: &crate::model::tg::args::atg_download_template::TgTemplateRules,
+) -> Result<Vec<i32>> {
+    match publisher {
+        Publisher::Account => {
+            let upload_items = items
+                .iter()
+                .map(|item| account_upload_item(item, rules))
+                .collect::<Vec<_>>();
+            account_publish::send_account_album(
+                account_id,
+                chat_id,
+                chat_type,
+                &upload_items,
+                caption,
+                reply_to,
+                "document",
+            )
+            .await
+        }
+        Publisher::BotApi {
+            client,
+            api_url,
+            token,
+        } => {
+            send_album(
+                client, api_url, token, chat_id, items, caption, reply_to, rules,
+            )
+            .await
+        }
+    }
+}
+
 fn sample_video_timestamps(duration: f64, count: usize) -> Vec<f64> {
     if count == 0 || !duration.is_finite() || duration <= 0.0 {
         return Vec::new();
@@ -846,98 +981,232 @@ async fn extract_video_covers(video: &Path, message_id: i32, count: usize) -> Re
     Ok(paths)
 }
 
+async fn create_preview_video(
+    source: &Path,
+    message_id: i32,
+    duration_secs: u16,
+) -> Result<PathBuf> {
+    let parent = source.parent().unwrap_or_else(|| Path::new("."));
+    let destination = parent.join(format!(".tgdown-preview-{message_id}.mp4"));
+    if destination.exists() {
+        return Ok(destination);
+    }
+    let output = Command::new("ffmpeg")
+        .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i"])
+        .arg(source)
+        .args([
+            "-t",
+            &duration_secs.to_string(),
+            "-map",
+            "0:v:0?",
+            "-map",
+            "0:a:0?",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "28",
+            "-c:a",
+            "aac",
+            "-movflags",
+            "+faststart",
+        ])
+        .arg(&destination)
+        .output()
+        .await
+        .map_err(|error| pipeline_error(format!("无法启动 ffmpeg 生成预览视频: {error}")))?;
+    if !output.status.success() {
+        let _ = std::fs::remove_file(&destination);
+        let detail = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(pipeline_error(format!(
+            "生成预览视频失败: {}",
+            if detail.is_empty() {
+                "ffmpeg 返回失败"
+            } else {
+                detail.as_str()
+            }
+        )));
+    }
+    Ok(destination)
+}
+
+fn preview_timestamps(
+    duration: f64,
+    rules: &crate::model::tg::args::atg_download_template::TgTemplateRules,
+) -> Vec<f64> {
+    if rules.frame_mode == "interval" {
+        let interval = rules.frame_interval_secs.max(1) as f64;
+        let mut values = Vec::new();
+        let mut timestamp = interval / 2.0;
+        while timestamp < duration && values.len() < rules.preview_frame_count as usize {
+            values.push(timestamp);
+            timestamp += interval;
+        }
+        if values.is_empty() && duration > 0.0 {
+            values.push(duration / 2.0);
+        }
+        values
+    } else {
+        sample_video_timestamps(duration, rules.preview_frame_count as usize)
+    }
+}
+
+async fn extract_preview_frames(
+    video: &Path,
+    message_id: i32,
+    rules: &crate::model::tg::args::atg_download_template::TgTemplateRules,
+) -> Result<Vec<PathBuf>> {
+    let duration = probe_video_duration(video).await?;
+    let parent = video.parent().unwrap_or_else(|| Path::new("."));
+    let mut paths = Vec::new();
+    for (index, timestamp) in preview_timestamps(duration, rules).into_iter().enumerate() {
+        let path = parent.join(format!(
+            ".tgdown-preview-{message_id}-frame-{}.jpg",
+            index + 1
+        ));
+        if !path.exists() {
+            extract_cover_at(video, &path, timestamp, index).await?;
+        }
+        paths.push(path);
+    }
+    Ok(paths)
+}
+
 async fn publish(
     task: &TgDownloadTask,
     batch: &[TgDownloadRecord],
     media: &[PreparedMedia],
     mut publish_root: Option<i32>,
-) -> Result<(Option<i32>, Vec<Vec<i32>>)> {
+) -> Result<PublishProgress> {
     let rules = &task.rules;
-    if rules.publish_mode == "none" {
-        return Ok((publish_root, vec![Vec::new(); media.len()]));
+    let upload_account_id = task.upload_account_id.unwrap_or(task.account_id);
+    if rules.publish_mode == "none" && !rules.preview_enabled {
+        return Ok(PublishProgress {
+            root_message_id: publish_root,
+            published_message_ids: vec![Vec::new(); media.len()],
+            error: None,
+            cover_published: false,
+        });
     }
-    let bot_id = task
-        .bot_id
-        .ok_or_else(|| pipeline_error("发布前请为任务选择上传机器人"))?;
     let chat_id = task
         .target_chat_id
         .as_deref()
         .filter(|value| !value.is_empty())
-        .ok_or_else(|| pipeline_error("发布前请设置目标群组"))?;
+        .unwrap_or("");
     let chat_type = task.target_chat_type.as_deref().unwrap_or_default();
-    if !matches!(chat_type, "group" | "supergroup" | "channel") {
+    if rules.publish_mode != "none" && !matches!(chat_type, "group" | "supergroup" | "channel") {
         return Err(pipeline_error("目标会话类型无效"));
     }
-    let api_url = if rules.bot_api_url.trim().is_empty() {
-        "https://api.telegram.org"
+    let publisher = if rules.upload_mode == "account" {
+        Publisher::Account
     } else {
-        rules.bot_api_url.trim()
+        let bot_id = task
+            .bot_id
+            .ok_or_else(|| pipeline_error("Bot API 上传模式下请为任务选择上传机器人"))?;
+        let api_url = if rules.bot_api_url.trim().is_empty() {
+            "https://api.telegram.org"
+        } else {
+            rules.bot_api_url.trim()
+        };
+        let token = TgAccountModel::get_bot_token(bot_id).await?;
+        Publisher::BotApi {
+            client: telegram_client().await?,
+            api_url: api_url.to_string(),
+            token,
+        }
     };
-    let token = TgAccountModel::get_bot_token(bot_id).await?;
-    let client = telegram_client().await?;
     let mut published = vec![Vec::new(); media.len()];
+    let covered_media = cover_reply_media_indices(media, &rules.publish_mode);
+    let mut cover_published = publish_root.is_some();
+    if let Some(root_message_id) = publish_root {
+        link_unpublished_media_to_root(&mut published, &covered_media, root_message_id);
+    }
+    macro_rules! send_or_return_partial {
+        ($future:expr) => {{
+            match $future.await {
+                Ok(value) => value,
+                Err(error) => {
+                    return Ok(PublishProgress {
+                        root_message_id: publish_root,
+                        published_message_ids: with_covered_media(
+                            published,
+                            &covered_media,
+                            publish_root,
+                        ),
+                        error: Some(error.to_string()),
+                        cover_published,
+                    })
+                }
+            }
+        }};
+    }
     // Generated video covers are temporary publish artifacts. Keep them until the
     // complete cover/reply sequence succeeds so a failed publish can be retried.
     let mut generated_cover_paths: Vec<PathBuf> = Vec::new();
     let interval = Duration::from_secs(rules.send_interval_secs as u64);
 
-    if rules.publish_mode == "cover_reply" || rules.publish_mode == "text_reply" {
+    if rules.publish_mode == "none" {
+        // Preview-only templates do not need a primary publish target.
+    } else if rules.publish_mode == "cover_reply" || rules.publish_mode == "text_reply" {
         let title = batch
             .first()
             .map(|record| render_caption(task, record, batch))
             .unwrap_or_default();
-        let mut cover_paths: Vec<PathBuf> = Vec::new();
-        if matches!(rules.cover_source.as_str(), "original" | "auto") {
-            cover_paths.extend(
-                media
+        if publish_root.is_none() && !batch.iter().any(|record| record.cover_published) {
+            let mut cover_paths: Vec<PathBuf> = Vec::new();
+            if matches!(rules.cover_source.as_str(), "original" | "auto") {
+                for (_, item) in media
                     .iter()
-                    .filter(|item| item.media_type == "image")
+                    .enumerate()
+                    .filter(|(_, item)| item.media_type == "image")
                     .take(rules.cover_count as usize)
-                    .map(|item| item.processed_path.clone()),
-            );
-        }
-        if cover_paths.is_empty() && matches!(rules.cover_source.as_str(), "video" | "auto") {
-            let video_indices = media
-                .iter()
-                .enumerate()
-                .filter(|(_, item)| item.media_type == "video")
-                .map(|(index, _)| index)
-                .collect::<Vec<_>>();
-            if !video_indices.is_empty() {
-                let total = rules.cover_count as usize;
-                let per_video = total / video_indices.len();
-                let remainder = total % video_indices.len();
-                for (video_index, index) in video_indices.into_iter().enumerate() {
-                    let sample_count = per_video + usize::from(video_index < remainder);
-                    if sample_count == 0 {
-                        continue;
-                    }
-                    let source = &media[index].processed_path;
-                    let mut generated =
-                        extract_video_covers(source, media[index].message_id, sample_count).await?;
-                    let portrait = rules.cover_layout == "landscape"
-                        && generated
-                            .first()
-                            .map(|path| cover_is_portrait(path))
-                            .transpose()?
-                            == Some(true);
-                    if portrait {
-                        // Reserve three time-separated frames for each final cover.
-                        // Three portrait frames fill one 16:9 canvas side-by-side.
-                        generated = extract_video_covers(
-                            source,
-                            media[index].message_id,
-                            sample_count.saturating_mul(3),
-                        )
-                        .await?;
-                    }
-                    generated_cover_paths.extend(generated.iter().cloned());
-                    if portrait {
-                        // A portrait video gets several time-separated frames composed
-                        // side-by-side into one 16:9 cover instead of black side bars.
-                        for (collage_index, group) in generated.chunks(3).enumerate() {
-                            let collage =
-                                source
+                {
+                    cover_paths.push(item.processed_path.clone());
+                }
+            }
+            if cover_paths.is_empty() && matches!(rules.cover_source.as_str(), "video" | "auto") {
+                let video_indices = media
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, item)| item.media_type == "video")
+                    .map(|(index, _)| index)
+                    .collect::<Vec<_>>();
+                if !video_indices.is_empty() {
+                    let total = rules.cover_count as usize;
+                    let per_video = total / video_indices.len();
+                    let remainder = total % video_indices.len();
+                    for (video_index, index) in video_indices.into_iter().enumerate() {
+                        let sample_count = per_video + usize::from(video_index < remainder);
+                        if sample_count == 0 {
+                            continue;
+                        }
+                        let source = &media[index].processed_path;
+                        let mut generated =
+                            extract_video_covers(source, media[index].message_id, sample_count)
+                                .await?;
+                        let portrait = rules.cover_layout == "landscape"
+                            && generated
+                                .first()
+                                .map(|path| cover_is_portrait(path))
+                                .transpose()?
+                                == Some(true);
+                        if portrait {
+                            // Reserve three time-separated frames for each final cover.
+                            // Three portrait frames fill one 16:9 canvas side-by-side.
+                            generated = extract_video_covers(
+                                source,
+                                media[index].message_id,
+                                sample_count.saturating_mul(3),
+                            )
+                            .await?;
+                        }
+                        generated_cover_paths.extend(generated.iter().cloned());
+                        if portrait {
+                            // A portrait video gets several time-separated frames composed
+                            // side-by-side into one 16:9 cover instead of black side bars.
+                            for (collage_index, group) in generated.chunks(3).enumerate() {
+                                let collage = source
                                     .parent()
                                     .unwrap_or_else(|| Path::new("."))
                                     .join(format!(
@@ -945,108 +1214,141 @@ async fn publish(
                                         media[index].message_id,
                                         collage_index + 1
                                     ));
-                            if !collage.exists() {
-                                normalize_portrait_collage(group, &collage, &rules.cover_layout)?;
+                                if !collage.exists() {
+                                    normalize_portrait_collage(
+                                        group,
+                                        &collage,
+                                        &rules.cover_layout,
+                                    )?;
+                                }
+                                generated_cover_paths.push(collage.clone());
+                                cover_paths.push(collage);
                             }
-                            generated_cover_paths.push(collage.clone());
-                            cover_paths.push(collage);
+                        } else {
+                            cover_paths.extend(generated);
                         }
-                    } else {
-                        cover_paths.extend(generated);
                     }
                 }
             }
-        }
-        if rules.cover_layout != "original" {
-            let mut normalized_paths = Vec::with_capacity(cover_paths.len());
-            for (index, source) in cover_paths.into_iter().enumerate() {
-                let parent = source.parent().unwrap_or_else(|| Path::new("."));
-                let normalized_dir = parent.join("normalized-covers");
-                std::fs::create_dir_all(&normalized_dir)?;
-                let destination = normalized_dir.join(format!(
-                    "cover-{}-{}-{}.jpg",
-                    rules.cover_layout,
-                    index + 1,
-                    file_stem_or_default(&source)
-                ));
-                if !destination.exists() {
-                    normalize_cover(&source, &destination, &rules.cover_layout)?;
+            if rules.cover_layout != "original" {
+                let mut normalized_paths = Vec::with_capacity(cover_paths.len());
+                for (index, source) in cover_paths.into_iter().enumerate() {
+                    let parent = source.parent().unwrap_or_else(|| Path::new("."));
+                    let normalized_dir = parent.join("normalized-covers");
+                    std::fs::create_dir_all(&normalized_dir)?;
+                    let destination = normalized_dir.join(format!(
+                        "cover-{}-{}-{}.jpg",
+                        rules.cover_layout,
+                        index + 1,
+                        file_stem_or_default(&source)
+                    ));
+                    if !destination.exists() {
+                        normalize_cover(&source, &destination, &rules.cover_layout)?;
+                    }
+                    generated_cover_paths.push(destination.clone());
+                    normalized_paths.push(destination);
                 }
-                generated_cover_paths.push(destination.clone());
-                normalized_paths.push(destination);
+                cover_paths = normalized_paths;
             }
-            cover_paths = normalized_paths;
-        }
-        if !cover_paths.is_empty() {
-            let cover_items = cover_paths
-                .iter()
-                .enumerate()
-                .map(|(index, path)| PreparedMedia {
-                    message_id: i32::MIN + index as i32,
-                    original_path: path.clone(),
-                    processed_path: path.clone(),
-                    file_name: file_stem_or_default(path).to_string(),
-                    media_type: "image".into(),
-                    caption: String::new(),
-                    checksum: None,
-                    checksum_algorithm: None,
-                })
-                .collect::<Vec<_>>();
-            let chunks = cover_items.chunks(ALBUM_ITEM_LIMIT);
-            for (chunk_index, chunk) in chunks.enumerate() {
-                tokio::time::sleep(interval).await;
-                let ids = if chunk.len() == 1 {
-                    vec![
-                        send_one(
-                            &client,
-                            api_url,
-                            &token,
+            if !cover_paths.is_empty() {
+                let cover_items = cover_paths
+                    .iter()
+                    .enumerate()
+                    .map(|(index, path)| PreparedMedia {
+                        message_id: i32::MIN + index as i32,
+                        original_path: path.clone(),
+                        processed_path: path.clone(),
+                        file_name: file_stem_or_default(path).to_string(),
+                        media_type: "image".into(),
+                        caption: String::new(),
+                        checksum: None,
+                        checksum_algorithm: None,
+                    })
+                    .collect::<Vec<_>>();
+                let chunks = cover_items.chunks(ALBUM_ITEM_LIMIT);
+                for (chunk_index, chunk) in chunks.enumerate() {
+                    tokio::time::sleep(interval).await;
+                    let ids = if chunk.len() == 1 {
+                        vec![send_or_return_partial!(publish_one(
+                            &publisher,
+                            upload_account_id,
                             chat_id,
+                            chat_type,
                             &chunk[0],
                             &title,
                             publish_root,
                             rules,
-                        )
-                        .await?,
-                    ]
-                } else {
-                    send_album(
-                        &client,
-                        api_url,
-                        &token,
-                        chat_id,
-                        chunk,
-                        if chunk_index == 0 { &title } else { "" },
-                        publish_root,
-                        rules,
-                    )
-                    .await?
-                };
-                if publish_root.is_none() {
-                    publish_root = ids.first().copied();
+                        ))]
+                    } else {
+                        send_or_return_partial!(publish_album(
+                            &publisher,
+                            upload_account_id,
+                            chat_id,
+                            chat_type,
+                            chunk,
+                            if chunk_index == 0 { &title } else { "" },
+                            publish_root,
+                            rules,
+                        ))
+                    };
+                    if publish_root.is_none() {
+                        publish_root = ids.first().copied();
+                    }
+                    if rules.publish_mode == "cover_reply" {
+                        cover_published = true;
+                        link_unpublished_media_to_root(
+                            &mut published,
+                            &covered_media,
+                            ids.first().copied().unwrap_or_default(),
+                        );
+                    }
+                }
+            } else if !title.is_empty() {
+                tokio::time::sleep(interval).await;
+                publish_root = Some(send_or_return_partial!(publish_text(
+                    &publisher,
+                    upload_account_id,
+                    chat_id,
+                    chat_type,
+                    &title,
+                    publish_root,
+                )));
+                if rules.publish_mode == "cover_reply" {
+                    cover_published = true;
+                    link_unpublished_media_to_root(
+                        &mut published,
+                        &covered_media,
+                        publish_root.unwrap_or_default(),
+                    );
                 }
             }
-        } else if !title.is_empty() {
-            tokio::time::sleep(interval).await;
-            publish_root =
-                Some(send_text(&client, api_url, &token, chat_id, &title, publish_root).await?);
+        }
+        if rules.publish_mode == "cover_reply"
+            && batch.iter().any(|record| record.cover_published)
+            && publish_root.is_none()
+        {
+            return Err(pipeline_error(
+                "历史封面已发但回复目标未知，请先在目标群组手动核对",
+            ));
+        }
+        if rules.publish_mode == "cover_reply" {
+            if let Some(root_message_id) = publish_root {
+                link_unpublished_media_to_root(&mut published, &covered_media, root_message_id);
+            }
         }
         if rules.publish_mode == "text_reply" {
             for (index, item) in media.iter().enumerate() {
                 tokio::time::sleep(interval).await;
-                published[index].push(
-                    send_one(
-                        &client,
-                        api_url,
-                        &token,
-                        chat_id,
-                        item,
-                        &item.caption,
-                        publish_root,
-                        rules,
-                    )
-                    .await?,
-                );
+                published[index].push(send_or_return_partial!(publish_one(
+                    &publisher,
+                    upload_account_id,
+                    chat_id,
+                    chat_type,
+                    item,
+                    &item.caption,
+                    publish_root,
+                    rules,
+                )));
             }
         } else {
             for (index, item) in media
@@ -1055,35 +1357,31 @@ async fn publish(
                 .filter(|(_, item)| item.media_type == "video")
             {
                 tokio::time::sleep(interval).await;
-                published[index].push(
-                    send_one(
-                        &client,
-                        api_url,
-                        &token,
-                        chat_id,
-                        item,
-                        &item.caption,
-                        publish_root,
-                        rules,
-                    )
-                    .await?,
-                );
+                published[index].push(send_or_return_partial!(publish_one(
+                    &publisher,
+                    upload_account_id,
+                    chat_id,
+                    chat_type,
+                    item,
+                    &item.caption,
+                    publish_root,
+                    rules,
+                )));
             }
         }
     } else if rules.publish_mode == "individual" {
         for (index, item) in media.iter().enumerate() {
             tokio::time::sleep(interval).await;
-            let id = send_one(
-                &client,
-                api_url,
-                &token,
+            let id = send_or_return_partial!(publish_one(
+                &publisher,
+                upload_account_id,
                 chat_id,
+                chat_type,
                 item,
                 &item.caption,
                 publish_root,
                 rules,
-            )
-            .await?;
+            ));
             if publish_root.is_none() {
                 publish_root = Some(id);
             }
@@ -1093,39 +1391,31 @@ async fn publish(
         for (chunk_index, chunk) in media.chunks(ALBUM_ITEM_LIMIT).enumerate() {
             tokio::time::sleep(interval).await;
             let ids = if chunk.len() == 1 {
-                vec![
-                    send_one(
-                        &client,
-                        api_url,
-                        &token,
-                        chat_id,
-                        &chunk[0],
-                        &chunk[0].caption,
-                        publish_root,
-                        rules,
-                    )
-                    .await?,
-                ]
+                vec![send_or_return_partial!(publish_one(
+                    &publisher,
+                    upload_account_id,
+                    chat_id,
+                    chat_type,
+                    &chunk[0],
+                    &chunk[0].caption,
+                    publish_root,
+                    rules,
+                ))]
             } else {
                 let caption = chunk
                     .first()
                     .map(|item| item.caption.as_str())
                     .unwrap_or_default();
-                send_album(
-                    &client,
-                    api_url,
-                    &token,
+                send_or_return_partial!(publish_album(
+                    &publisher,
+                    upload_account_id,
                     chat_id,
+                    chat_type,
                     chunk,
                     caption,
-                    if chunk_index == 0 {
-                        publish_root
-                    } else {
-                        publish_root
-                    },
+                    publish_root,
                     rules,
-                )
-                .await?
+                ))
             };
             if publish_root.is_none() {
                 publish_root = ids.first().copied();
@@ -1142,6 +1432,118 @@ async fn publish(
     } else {
         return Err(pipeline_error("发布方式不受支持"));
     }
+    // Optional preview workflow: upload a short clip first, then reply with a
+    // sampled image album. Each source video gets its own preview thread and
+    // target/rate settings, so a multi-video album never mixes frames.
+    if rules.preview_enabled {
+        let preview_chat_id = rules
+            .preview_target_chat_id
+            .as_deref()
+            .filter(|value| !value.trim().is_empty())
+            .ok_or_else(|| pipeline_error("预览发布必须设置目标群组"))?;
+        let preview_chat_type = rules
+            .preview_target_chat_type
+            .as_deref()
+            .unwrap_or_default();
+        if !matches!(preview_chat_type, "group" | "supergroup" | "channel") {
+            return Err(pipeline_error("预览目标会话类型无效"));
+        }
+        let preview_interval = Duration::from_secs(rules.preview_send_interval_secs as u64);
+        let preview_account_id = rules.preview_account_id.unwrap_or(upload_account_id);
+        let mut preview_temp_paths = Vec::new();
+        let mut preview_rules = rules.clone();
+        preview_rules.video_send_mode = "video".into();
+        preview_rules.image_send_mode = "photo".into();
+        for item in media.iter().filter(|item| item.media_type == "video") {
+            let preview_path = create_preview_video(
+                &item.processed_path,
+                item.message_id,
+                rules.preview_duration_secs,
+            )
+            .await?;
+            let frame_paths =
+                extract_preview_frames(&item.processed_path, item.message_id, rules).await?;
+            preview_temp_paths.push(preview_path.clone());
+            preview_temp_paths.extend(frame_paths.iter().cloned());
+            let preview_caption = if rules.preview_caption_mode == "original" {
+                item.caption.clone()
+            } else {
+                String::new()
+            };
+            let preview_item = PreparedMedia {
+                message_id: item.message_id,
+                original_path: preview_path.clone(),
+                processed_path: preview_path.clone(),
+                file_name: format!("preview-{}.mp4", item.message_id),
+                media_type: "video".into(),
+                caption: preview_caption.clone(),
+                checksum: None,
+                checksum_algorithm: None,
+            };
+            tokio::time::sleep(preview_interval).await;
+            let preview_root = send_or_return_partial!(publish_one(
+                &publisher,
+                preview_account_id,
+                preview_chat_id,
+                preview_chat_type,
+                &preview_item,
+                &preview_caption,
+                None,
+                &preview_rules,
+            ));
+            let frame_items = frame_paths
+                .iter()
+                .enumerate()
+                .map(|(index, path)| PreparedMedia {
+                    message_id: i32::MIN + index as i32,
+                    original_path: path.clone(),
+                    processed_path: path.clone(),
+                    file_name: format!("preview-{}-frame-{}.jpg", item.message_id, index + 1),
+                    media_type: "image".into(),
+                    caption: String::new(),
+                    checksum: None,
+                    checksum_algorithm: None,
+                })
+                .collect::<Vec<_>>();
+            for chunk in frame_items.chunks(ALBUM_ITEM_LIMIT) {
+                tokio::time::sleep(preview_interval).await;
+                let _ = if chunk.len() == 1 {
+                    send_or_return_partial!(publish_one(
+                        &publisher,
+                        preview_account_id,
+                        preview_chat_id,
+                        preview_chat_type,
+                        &chunk[0],
+                        "",
+                        Some(preview_root),
+                        &preview_rules,
+                    ))
+                } else {
+                    let ids = send_or_return_partial!(publish_album(
+                        &publisher,
+                        preview_account_id,
+                        preview_chat_id,
+                        preview_chat_type,
+                        chunk,
+                        "",
+                        Some(preview_root),
+                        &preview_rules,
+                    ));
+                    ids.first().copied().unwrap_or_default()
+                };
+            }
+        }
+        // Preview artifacts are derived files and can always be removed after a
+        // successful upload; the original downloaded media remains governed by
+        // cleanup_local_files below.
+        for path in preview_temp_paths {
+            if let Err(error) = std::fs::remove_file(&path) {
+                if error.kind() != std::io::ErrorKind::NotFound {
+                    tracing::warn!(path = %path.display(), "清理预览临时文件失败: {error}");
+                }
+            }
+        }
+    }
     if rules.cleanup_local_files {
         for path in generated_cover_paths {
             if let Err(error) = std::fs::remove_file(&path) {
@@ -1151,7 +1553,49 @@ async fn publish(
             }
         }
     }
-    Ok((publish_root, published))
+    Ok(PublishProgress {
+        root_message_id: publish_root,
+        published_message_ids: published,
+        error: None,
+        cover_published,
+    })
+}
+
+fn link_unpublished_media_to_root(
+    published: &mut [Vec<i32>],
+    covered_media: &[usize],
+    root_message_id: i32,
+) {
+    for index in covered_media {
+        if let Some(message_ids) = published.get_mut(*index) {
+            if message_ids.is_empty() {
+                message_ids.push(root_message_id);
+            }
+        }
+    }
+}
+
+fn cover_reply_media_indices(media: &[PreparedMedia], publish_mode: &str) -> Vec<usize> {
+    if publish_mode != "cover_reply" {
+        return Vec::new();
+    }
+    media
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| item.media_type != "video")
+        .map(|(index, _)| index)
+        .collect()
+}
+
+fn with_covered_media(
+    mut published: Vec<Vec<i32>>,
+    covered_media: &[usize],
+    root_message_id: Option<i32>,
+) -> Vec<Vec<i32>> {
+    if let Some(root_message_id) = root_message_id {
+        link_unpublished_media_to_root(&mut published, covered_media, root_message_id);
+    }
+    published
 }
 
 /// Processes and publishes one complete message or Telegram album.
@@ -1164,7 +1608,7 @@ pub async fn process_and_publish(
         return Ok(PipelineResult::default());
     }
     let media = prepare_media(task, batch).await?;
-    let (root_message_id, published_ids) = publish(task, batch, &media, publish_root).await?;
+    let progress = publish(task, batch, &media, publish_root).await?;
     let updates = media
         .into_iter()
         .enumerate()
@@ -1173,18 +1617,62 @@ pub async fn process_and_publish(
             processed_path: item.processed_path.to_string_lossy().into_owned(),
             checksum: item.checksum,
             checksum_algorithm: item.checksum_algorithm,
-            published_message_ids: published_ids.get(index).cloned().unwrap_or_default(),
+            published_message_ids: progress
+                .published_message_ids
+                .get(index)
+                .cloned()
+                .unwrap_or_default(),
+            publish_root_message_id: progress.root_message_id,
+            cover_published: progress.cover_published,
         })
         .collect();
     Ok(PipelineResult {
         updates,
-        root_message_id,
+        root_message_id: progress.root_message_id,
+        error: progress.error,
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{cover_canvas_size, process_hashtags, sample_video_timestamps, sanitized_name};
+    use super::{
+        cover_canvas_size, cover_reply_media_indices, link_unpublished_media_to_root,
+        process_hashtags, sample_video_timestamps, sanitized_name, PreparedMedia,
+    };
+    use std::path::PathBuf;
+
+    #[test]
+    fn cover_reply_root_marks_unpublished_album_media_as_published() {
+        let mut published = vec![Vec::new(), vec![202], Vec::new()];
+
+        link_unpublished_media_to_root(&mut published, &[0, 2], 101);
+
+        assert_eq!(published, vec![vec![101], vec![202], vec![101]]);
+    }
+
+    #[test]
+    fn cover_reply_associates_every_non_video_item_in_the_batch() {
+        let media = ["image", "video", "image", "image"]
+            .into_iter()
+            .enumerate()
+            .map(|(index, media_type)| PreparedMedia {
+                message_id: index as i32,
+                original_path: PathBuf::new(),
+                processed_path: PathBuf::new(),
+                file_name: String::new(),
+                media_type: media_type.into(),
+                caption: String::new(),
+                checksum: None,
+                checksum_algorithm: None,
+            })
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            cover_reply_media_indices(&media, "cover_reply"),
+            vec![0, 2, 3]
+        );
+        assert!(cover_reply_media_indices(&media, "album").is_empty());
+    }
 
     #[test]
     fn file_names_cannot_escape_the_media_directory() {

@@ -44,6 +44,31 @@ pub async fn clear(account_id: i64) {
     }
 }
 
+/// Remove an invalid Telegram authorization key from the active pool while
+/// keeping the old session file as a recoverable backup. Telegram returns
+/// AUTH_KEY_UNREGISTERED when a persisted key has been revoked remotely; a
+/// normal QR/phone login cannot proceed until that key is no longer reused.
+pub async fn reset_invalid_session(account_id: i64, configured_session_path: &str) -> Result<()> {
+    clear(account_id).await;
+    let session_path = if configured_session_path.trim().is_empty() {
+        format!("./data/tg_sessions/{account_id}.session")
+    } else {
+        configured_session_path.to_string()
+    };
+    let path = std::path::Path::new(&session_path);
+    if !path.exists() {
+        return Ok(());
+    }
+    let suffix = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|value| value.as_secs())
+        .unwrap_or_default();
+    let backup = format!("{session_path}.invalid-{suffix}");
+    std::fs::rename(path, &backup)
+        .map_err(|error| Error::Message(format!("备份失效 Telegram 会话失败: {error}")))?;
+    Ok(())
+}
+
 /// Drop cached clients so the next operation picks up updated global TG settings.
 pub async fn clear_all() {
     if let Some(map) = SESSIONS.lock().await.as_mut() {

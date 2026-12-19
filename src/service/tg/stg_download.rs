@@ -6,6 +6,7 @@ use crate::model::tg::model::mtg_account::TgAccountModel;
 use crate::model::tg::model::mtg_download_template::TgDownloadTemplateModel;
 use crate::model::tg::model::mtg_keyword_library::TgKeywordLibraryModel;
 use crate::service::prelude::*;
+use crate::service::tg::account_publish;
 use crate::service::tg::login_pool;
 use crate::service::tg::media_pipeline;
 use grammers_client::media::Media;
@@ -52,10 +53,35 @@ pub async fn restore_tasks() -> Result<()> {
     let mut tasks = DOWNLOAD_TASKS.lock().await;
     for snapshot in snapshots {
         let mut task = snapshot.task;
-        if matches!(task.status.as_str(), "running" | "pausing") {
-            task.status = "pending".into();
+        if task.upload_mode.is_empty() {
+            task.upload_mode = if task.bot_id.is_some() {
+                "bot".into()
+            } else {
+                task.rules.upload_mode.clone()
+            };
         }
+        task.rules.upload_mode = task.upload_mode.clone();
         let mut records = snapshot.records;
+        reconcile_cover_reply_records(&task.rules.publish_mode, &mut records);
+        let interrupted = matches!(task.status.as_str(), "running" | "pausing");
+        let publish_pending = task.rules.publish_mode != "none"
+            && records.iter().any(|record| {
+                record.publish_in_progress
+                    || (record.local_path.is_some()
+                        && matches!(record.status.as_str(), "downloaded" | "skipped")
+                        && record.published_message_ids.is_empty()
+                        && !(task.rules.publish_mode == "cover_reply"
+                            && record.media_type != "video"
+                            && record.cover_published))
+            });
+        if interrupted {
+            task.status = restored_task_status(&task.status, &task.rules.publish_mode).into();
+        }
+        if (interrupted && task.status == "error") || publish_pending {
+            task.status = "error".into();
+            task.error =
+                Some("发布进度未完成，可能已有部分内容发送，请先核对目标群组，再手动重试".into());
+        }
         for record in &mut records {
             if record.status == "downloading" {
                 record.status = if record.local_path.is_some() {
@@ -95,10 +121,7 @@ pub async fn restore_tasks() -> Result<()> {
             .lock()
             .await
             .values()
-            .filter(|state| {
-                state.task.status == "pending"
-                    || (state.task.monitor && state.task.status != "paused")
-            })
+            .filter(|state| should_schedule_task(&state.task.status, state.task.monitor))
             .map(|state| state.task.task_id)
             .collect::<Vec<_>>();
         for task_id in task_ids {
@@ -111,6 +134,59 @@ pub async fn restore_tasks() -> Result<()> {
 static DOWNLOAD_TASKS: Lazy<Arc<Mutex<HashMap<i64, DownloadTaskState>>>> =
     Lazy::new(|| Arc::new(Mutex::new(HashMap::new())));
 static TASK_WORKER_STARTED: AtomicBool = AtomicBool::new(false);
+
+fn should_schedule_task(status: &str, monitor: bool) -> bool {
+    status == "pending" || (monitor && status == "monitoring")
+}
+
+fn restored_task_status<'a>(status: &'a str, publish_mode: &str) -> &'a str {
+    if !matches!(status, "running" | "pausing") {
+        return status;
+    }
+    if publish_mode == "none" {
+        "pending"
+    } else {
+        "error"
+    }
+}
+
+fn reconcile_cover_reply_records(publish_mode: &str, records: &mut [TgDownloadRecord]) {
+    if publish_mode != "cover_reply" {
+        return;
+    }
+    let completed_groups = records
+        .iter()
+        .filter(|record| {
+            record.grouped_id.is_some()
+                && record.media_type == "video"
+                && !record.published_message_ids.is_empty()
+        })
+        .filter_map(|record| record.grouped_id)
+        .collect::<HashSet<_>>();
+    let image_only_groups = records
+        .iter()
+        .filter(|record| record.grouped_id.is_some())
+        .fold(HashMap::<i64, (bool, bool)>::new(), |mut groups, record| {
+            let group = groups.entry(record.grouped_id.unwrap()).or_default();
+            group.0 |= record.media_type == "video";
+            group.1 |= record.media_type == "image";
+            groups
+        })
+        .into_iter()
+        .filter_map(|(group_id, (has_video, has_image))| {
+            (!has_video && has_image).then_some(group_id)
+        })
+        .collect::<HashSet<_>>();
+    for record in records {
+        let group_id = record.grouped_id;
+        if group_id.is_some_and(|id| completed_groups.contains(&id))
+            || (record.media_type == "image"
+                && group_id.is_some_and(|id| image_only_groups.contains(&id)))
+        {
+            record.cover_published = true;
+        }
+    }
+}
 
 // `limit` is the number of media items requested by the UI. Telegram history
 // also contains text and service messages, so the iterator must be allowed to
@@ -424,7 +500,15 @@ async fn scan_batch(
             highest_scanned_message_id
                 .map_or(message.id(), |current: i32| current.max(message.id())),
         );
-        let Some((file_name, media_type, size)) = media_info(&message) else {
+        let media = media_info(&message);
+        let Some((file_name, media_type, size)) = media.or_else(|| {
+            let forwarding = task.is_some_and(|task| task.rules.publish_mode == "forward");
+            if forwarding && !message.text().is_empty() {
+                Some(("message.txt".into(), "message".into(), None))
+            } else {
+                None
+            }
+        }) else {
             continue;
         };
         let item = TgMediaItem {
@@ -615,9 +699,97 @@ async fn create_task_impl(arg: TgDownloadTaskCreate) -> Result<TgDownloadTask> {
         template.as_ref().map(|item| item.order.as_str()),
     )?;
     peer_ref(arg.peer_id, &arg.chat_type)?;
+    let upload_mode = template
+        .as_ref()
+        .map(|item| item.rules.upload_mode.as_str())
+        .or(arg.upload_mode.as_deref())
+        .unwrap_or("account");
+    if !matches!(upload_mode, "account" | "bot") {
+        return Err(Error::bad_request(
+            "上传方式无效，请选择已登录账号或 Bot API",
+        ));
+    }
+    if rules.publish_mode == "forward" && upload_mode != "account" {
+        return Err(Error::bad_request(
+            "原样转发必须使用已登录 TG 账号，Bot API 不支持保留原消息转发",
+        ));
+    }
+    if rules.publish_mode != "none" {
+        if arg
+            .target_chat_id
+            .as_deref()
+            .unwrap_or("")
+            .trim()
+            .is_empty()
+            || arg
+                .target_chat_type
+                .as_deref()
+                .unwrap_or("")
+                .trim()
+                .is_empty()
+        {
+            return Err(Error::bad_request("启用发布时必须选择发布目标群组或频道"));
+        }
+        let target_chat_type = arg.target_chat_type.as_deref().unwrap_or_default();
+        peer_ref(
+            arg.target_chat_id
+                .as_deref()
+                .unwrap_or_default()
+                .parse::<i64>()
+                .map_err(|_| Error::bad_request("发布目标群组编号无效"))?,
+            target_chat_type,
+        )?;
+        if upload_mode == "bot" && arg.bot_id.is_none() {
+            return Err(Error::bad_request("Bot API 上传模式下必须选择上传机器人"));
+        }
+    }
+    if rules.preview_enabled && upload_mode == "bot" && arg.bot_id.is_none() {
+        return Err(Error::bad_request("预览使用 Bot API 时必须选择上传机器人"));
+    }
+    if rules.preview_enabled {
+        if let Some(preview_account_id) = rules.preview_account_id {
+            if upload_mode == "account" {
+                TgAccountModel::ensure_logged_in_personal(preview_account_id).await?;
+            }
+        }
+        let preview_id = rules
+            .preview_target_chat_id
+            .as_deref()
+            .unwrap_or_default()
+            .trim();
+        let preview_type = rules
+            .preview_target_chat_type
+            .as_deref()
+            .unwrap_or_default();
+        if preview_id.is_empty() || !matches!(preview_type, "group" | "supergroup" | "channel") {
+            return Err(Error::bad_request(
+                "启用预览发布时必须选择有效的预览目标群组或频道",
+            ));
+        }
+        peer_ref(
+            preview_id
+                .parse::<i64>()
+                .map_err(|_| Error::bad_request("预览目标群组编号无效"))?,
+            preview_type,
+        )?;
+    }
+    if upload_mode == "account" && arg.bot_id.is_some() {
+        tracing::debug!("忽略账号上传任务传入的 bot_id");
+    }
+    let upload_account_id =
+        if (rules.publish_mode != "none" || rules.preview_enabled) && upload_mode == "account" {
+            Some(arg.upload_account_id.unwrap_or(arg.account_id))
+        } else {
+            None
+        };
+    if let Some(upload_account_id) = upload_account_id {
+        TgAccountModel::ensure_logged_in_personal(upload_account_id).await?;
+    }
+    rules.upload_mode = upload_mode.to_string();
     let task = TgDownloadTask {
         task_id: crate::db::GID().await,
         account_id: arg.account_id,
+        upload_account_id,
         peer_id: arg.peer_id,
         chat_type: arg.chat_type,
         limit: initial_limit,
@@ -629,9 +801,14 @@ async fn create_task_impl(arg: TgDownloadTaskCreate) -> Result<TgDownloadTask> {
         template_id: template.as_ref().map(|item| item.id),
         template_name: template.as_ref().map(|item| item.name.clone()),
         rules,
-        bot_id: arg.bot_id,
+        bot_id: if upload_mode == "bot" {
+            arg.bot_id
+        } else {
+            None
+        },
         target_chat_id: arg.target_chat_id,
         target_chat_type: arg.target_chat_type,
+        upload_mode: upload_mode.to_string(),
         media_types,
         caption_keywords,
         target_count: 0,
@@ -702,7 +879,9 @@ pub async fn resume_task(VJson(arg): VJson<TgDownloadTaskId>) -> impl IntoRespon
     let result = {
         let mut tasks = DOWNLOAD_TASKS.lock().await;
         tasks.get_mut(&arg.task_id).and_then(|state| {
-            if state.running || !matches!(state.task.status.as_str(), "paused" | "pausing") {
+            if state.running
+                || !matches!(state.task.status.as_str(), "paused" | "pausing" | "error")
+            {
                 return None;
             }
             state.pause_requested = false;
@@ -750,10 +929,7 @@ fn ensure_task_worker() {
                 .lock()
                 .await
                 .values()
-                .filter(|state| {
-                    state.task.monitor
-                        && matches!(state.task.status.as_str(), "monitoring" | "error")
-                })
+                .filter(|state| should_schedule_task(&state.task.status, state.task.monitor))
                 .map(|state| state.task.task_id)
                 .collect::<Vec<_>>();
             for task_id in task_ids {
@@ -879,6 +1055,9 @@ async fn run_task_once(task_id: i64) {
                         checksum: None,
                         checksum_algorithm: None,
                         published_message_ids: Vec::new(),
+                        publish_root_message_id: None,
+                        cover_published: false,
+                        publish_in_progress: false,
                         media_type: item.media_type.clone(),
                         caption: item.caption.clone(),
                         size: item.size,
@@ -905,6 +1084,22 @@ async fn run_task_once(task_id: i64) {
             if !should_attempt {
                 continue;
             }
+            if task.rules.publish_mode == "forward" {
+                let mut tasks = DOWNLOAD_TASKS.lock().await;
+                if let Some(state) = tasks.get_mut(&task_id) {
+                    if let Some(record) =
+                        state.records.iter_mut().find(|r| r.record_id == record_id)
+                    {
+                        record.status = "downloaded".into();
+                        record.local_path = None;
+                    }
+                    state.seen_message_ids.insert(item.message_id);
+                    state.task.downloaded_count += 1;
+                }
+                drop(tasks);
+                persist_task(task_id).await?;
+                continue;
+            }
             {
                 let mut tasks = DOWNLOAD_TASKS.lock().await;
                 if let Some(state) = tasks.get_mut(&task_id) {
@@ -921,18 +1116,21 @@ async fn run_task_once(task_id: i64) {
                 tracing::warn!("保存 TG 下载记录快照失败: {}", error);
             }
             if output_path.exists() {
-                let mut tasks = DOWNLOAD_TASKS.lock().await;
-                if let Some(state) = tasks.get_mut(&task_id) {
-                    if let Some(record) =
-                        state.records.iter_mut().find(|r| r.record_id == record_id)
-                    {
-                        record.status = "skipped".into();
-                        record.deduplicated = true;
-                        record.size = output_path.metadata().ok().map(|metadata| metadata.len());
-                        record.local_path = Some(output_path.to_string_lossy().into_owned());
+                {
+                    let mut tasks = DOWNLOAD_TASKS.lock().await;
+                    if let Some(state) = tasks.get_mut(&task_id) {
+                        if let Some(record) =
+                            state.records.iter_mut().find(|r| r.record_id == record_id)
+                        {
+                            record.status = "skipped".into();
+                            record.deduplicated = true;
+                            record.size =
+                                output_path.metadata().ok().map(|metadata| metadata.len());
+                            record.local_path = Some(output_path.to_string_lossy().into_owned());
+                        }
+                        state.seen_message_ids.insert(item.message_id);
+                        state.task.deduplicated_count += 1;
                     }
-                    state.seen_message_ids.insert(item.message_id);
-                    state.task.deduplicated_count += 1;
                 }
                 if let Err(error) = persist_task(task_id).await {
                     tracing::warn!("保存 TG 去重记录快照失败: {}", error);
@@ -949,31 +1147,35 @@ async fn run_task_once(task_id: i64) {
                 reverse: None,
             })
             .await;
-            let mut tasks = DOWNLOAD_TASKS.lock().await;
-            if let Some(state) = tasks.get_mut(&task_id) {
-                if let Some(record) = state.records.iter_mut().find(|r| r.record_id == record_id) {
-                    match &download_result {
-                        Ok(result) => {
-                            record.status = "downloaded".into();
-                            record.local_path = Some(result.file_name.clone());
-                            record.file_name = PathBuf::from(&result.file_name)
-                                .file_name()
-                                .map(|name| name.to_string_lossy().into_owned())
-                                .unwrap_or_else(|| result.file_name.clone());
-                            record.size = std::fs::metadata(&result.file_name)
-                                .ok()
-                                .map(|metadata| metadata.len())
-                                .or(result.size);
-                        }
-                        Err(error) => {
-                            record.status = "failed".into();
-                            record.error = Some(error.to_string());
+            {
+                let mut tasks = DOWNLOAD_TASKS.lock().await;
+                if let Some(state) = tasks.get_mut(&task_id) {
+                    if let Some(record) =
+                        state.records.iter_mut().find(|r| r.record_id == record_id)
+                    {
+                        match &download_result {
+                            Ok(result) => {
+                                record.status = "downloaded".into();
+                                record.local_path = Some(result.file_name.clone());
+                                record.file_name = PathBuf::from(&result.file_name)
+                                    .file_name()
+                                    .map(|name| name.to_string_lossy().into_owned())
+                                    .unwrap_or_else(|| result.file_name.clone());
+                                record.size = std::fs::metadata(&result.file_name)
+                                    .ok()
+                                    .map(|metadata| metadata.len())
+                                    .or(result.size);
+                            }
+                            Err(error) => {
+                                record.status = "failed".into();
+                                record.error = Some(error.to_string());
+                            }
                         }
                     }
-                }
-                if download_result.is_ok() {
-                    state.seen_message_ids.insert(item.message_id);
-                    state.task.downloaded_count += 1;
+                    if download_result.is_ok() {
+                        state.seen_message_ids.insert(item.message_id);
+                        state.task.downloaded_count += 1;
+                    }
                 }
             }
             if let Err(error) = persist_task(task_id).await {
@@ -995,8 +1197,11 @@ async fn run_task_once(task_id: i64) {
                 let mut batches: Vec<Vec<TgDownloadRecord>> = Vec::new();
                 for record in state.records.iter().filter(|record| {
                     matches!(record.status.as_str(), "downloaded" | "skipped")
-                        && record.local_path.is_some()
+                        && (record.local_path.is_some() || task.rules.publish_mode == "forward")
                         && record.published_message_ids.is_empty()
+                        && !(task.rules.publish_mode == "cover_reply"
+                            && record.media_type != "video"
+                            && record.cover_published)
                 }) {
                     if let Some(group_id) = record.grouped_id {
                         if let Some(batch) = batches.iter_mut().find(|batch| {
@@ -1011,8 +1216,111 @@ async fn run_task_once(task_id: i64) {
                 batches
             };
             for batch in batches {
+                let publish_root = batch
+                    .iter()
+                    .find_map(|record| record.publish_root_message_id);
+                {
+                    let mut tasks = DOWNLOAD_TASKS.lock().await;
+                    if let Some(state) = tasks.get_mut(&task_id) {
+                        for record in &batch {
+                            if let Some(current) = state
+                                .records
+                                .iter_mut()
+                                .find(|item| item.message_id == record.message_id)
+                            {
+                                current.publish_in_progress = true;
+                            }
+                        }
+                    }
+                }
+                persist_task(task_id).await.map_err(|error| {
+                    Error::Message(format!("无法保存发布状态，已阻止发送以避免重复: {error}"))
+                })?;
+                if task.rules.publish_mode == "forward" {
+                    let source_chat_id = task.peer_id.to_string();
+                    let destination_chat_id = task
+                        .target_chat_id
+                        .as_deref()
+                        .ok_or_else(|| Error::bad_request("转发模式必须设置发布目标"))?;
+                    let ids = batch
+                        .iter()
+                        .map(|record| record.message_id)
+                        .collect::<Vec<_>>();
+                    let forwarded = match account_publish::forward_account_messages(
+                        task.upload_account_id.unwrap_or(task.account_id),
+                        &source_chat_id,
+                        &task.chat_type,
+                        destination_chat_id,
+                        task.target_chat_type.as_deref().unwrap_or_default(),
+                        &ids,
+                    )
+                    .await
+                    {
+                        Ok(forwarded) => forwarded,
+                        Err(error) => {
+                            let mut tasks = DOWNLOAD_TASKS.lock().await;
+                            if let Some(state) = tasks.get_mut(&task_id) {
+                                for record in &batch {
+                                    if let Some(current) = state
+                                        .records
+                                        .iter_mut()
+                                        .find(|item| item.message_id == record.message_id)
+                                    {
+                                        current.publish_in_progress = false;
+                                        current.error = Some(error.to_string());
+                                    }
+                                }
+                            }
+                            drop(tasks);
+                            if let Err(persist_error) = persist_task(task_id).await {
+                                tracing::warn!(
+                                    task_id,
+                                    "保存原样转发失败状态失败: {persist_error}"
+                                );
+                            }
+                            return Err(error);
+                        }
+                    };
+                    let mut tasks = DOWNLOAD_TASKS.lock().await;
+                    let Some(state) = tasks.get_mut(&task_id) else {
+                        return Err(Error::not_found("下载任务不存在"));
+                    };
+                    for (record, forwarded_id) in batch.iter().zip(forwarded) {
+                        if let Some(current) = state
+                            .records
+                            .iter_mut()
+                            .find(|item| item.message_id == record.message_id)
+                        {
+                            current.published_message_ids = forwarded_id.into_iter().collect();
+                            current.publish_in_progress = false;
+                            if current.published_message_ids.is_empty() {
+                                current.error = Some("Telegram 未返回转发消息".into());
+                            } else if task.rules.cleanup_local_files {
+                                for path in
+                                    [current.local_path.clone(), current.processed_path.clone()]
+                                        .into_iter()
+                                        .flatten()
+                                        .filter(|path| !path.is_empty())
+                                {
+                                    if let Err(error) = std::fs::remove_file(&path) {
+                                        if error.kind() != std::io::ErrorKind::NotFound {
+                                            current.error = Some(format!(
+                                                "原样转发完成后删除本地文件失败: {error}"
+                                            ));
+                                        }
+                                    }
+                                }
+                                current.local_path = None;
+                                current.processed_path = None;
+                            }
+                        }
+                    }
+                    drop(tasks);
+                    persist_task(task_id).await?;
+                    continue;
+                }
                 let pipeline_result =
-                    media_pipeline::process_and_publish(&task, &batch, None).await;
+                    media_pipeline::process_and_publish(&task, &batch, publish_root).await;
                 let mut tasks = DOWNLOAD_TASKS.lock().await;
                 let Some(state) = tasks.get_mut(&task_id) else {
                     return Err(Error::not_found("下载任务不存在"));
@@ -1029,6 +1337,9 @@ async fn run_task_once(task_id: i64) {
                                 record.checksum = update.checksum;
                                 record.checksum_algorithm = update.checksum_algorithm;
                                 record.published_message_ids = update.published_message_ids;
+                                record.publish_root_message_id = update.publish_root_message_id;
+                                record.cover_published = update.cover_published;
+                                record.publish_in_progress = false;
                                 let publish_succeeded = task.rules.publish_mode == "none"
                                     || !record.published_message_ids.is_empty();
                                 if task.rules.cleanup_local_files && publish_succeeded {
@@ -1051,6 +1362,28 @@ async fn run_task_once(task_id: i64) {
                                 }
                             }
                         }
+                        if let Some(error) = result.error {
+                            for record in &batch {
+                                if let Some(current) = state
+                                    .records
+                                    .iter_mut()
+                                    .find(|item| item.message_id == record.message_id)
+                                {
+                                    current.error = Some(error.clone());
+                                    current.publish_in_progress = false;
+                                }
+                            }
+                            drop(tasks);
+                            if let Err(persist_error) = persist_task(task_id).await {
+                                tracing::warn!(
+                                    task_id,
+                                    "保存 TG 部分发布进度失败: {persist_error}"
+                                );
+                            }
+                            return Err(Error::Message(format!(
+                                "发布未完成，已保存部分发送结果，请核对目标群组后重试: {error}"
+                            )));
+                        }
                     }
                     Err(error) => {
                         for record in batch {
@@ -1060,6 +1393,7 @@ async fn run_task_once(task_id: i64) {
                                 .find(|item| item.message_id == record.message_id)
                             {
                                 current.error = Some(error.to_string());
+                                current.publish_in_progress = false;
                             }
                         }
                         return Err(error);
@@ -1106,11 +1440,12 @@ async fn run_task_once(task_id: i64) {
 #[cfg(test)]
 mod tests {
     use super::{
-        ensure_message_peer, filter_task_group, normalized_order, scan_ascending,
-        task_media_matches,
+        ensure_message_peer, filter_task_group, normalized_order, reconcile_cover_reply_records,
+        restored_task_status, scan_ascending, should_schedule_task, task_media_matches,
     };
-    use crate::model::tg::args::atg_download::TgMediaScan;
-    use crate::model::tg::args::atg_download::{TgDownloadTask, TgMediaItem};
+    use crate::model::tg::args::atg_download::{
+        TgDownloadRecord, TgDownloadTask, TgMediaItem, TgMediaScan,
+    };
     use grammers_session::types::PeerId;
 
     fn scan(order: Option<&str>, reverse: Option<bool>) -> TgMediaScan {
@@ -1130,6 +1465,121 @@ mod tests {
         assert_eq!(scan_ascending(&scan(None, Some(true))).unwrap(), true);
         assert_eq!(normalized_order(None, None).unwrap(), "desc");
         assert_eq!(normalized_order(None, Some(true)).unwrap(), "asc");
+    }
+
+    #[test]
+    fn failed_monitor_tasks_are_not_retried_without_confirmation() {
+        assert!(should_schedule_task("pending", true));
+        assert!(should_schedule_task("monitoring", true));
+        assert!(!should_schedule_task("error", true));
+        assert!(!should_schedule_task("paused", true));
+    }
+
+    #[test]
+    fn publish_tasks_require_confirmation_after_restart() {
+        assert_eq!(restored_task_status("running", "cover_reply"), "error");
+        assert_eq!(restored_task_status("pausing", "album"), "error");
+        assert_eq!(restored_task_status("running", "none"), "pending");
+        assert_eq!(
+            restored_task_status("completed", "cover_reply"),
+            "completed"
+        );
+    }
+
+    #[test]
+    fn cover_reply_restore_marks_legacy_album_photos_when_video_was_sent() {
+        let mut records = vec![
+            download_record(1, Some(42), "image", vec![]),
+            download_record(2, Some(42), "image", vec![]),
+            download_record(3, Some(42), "video", vec![900]),
+            download_record(4, Some(43), "image", vec![]),
+        ];
+
+        reconcile_cover_reply_records("cover_reply", &mut records);
+
+        assert!(records[0].cover_published);
+        assert!(records[1].cover_published);
+        assert!(records[2].cover_published);
+        assert_eq!(records[1].publish_root_message_id, None);
+        assert!(records[3].published_message_ids.is_empty());
+    }
+
+    #[test]
+    fn cover_reply_restore_marks_legacy_photo_only_albums_complete() {
+        let mut records = vec![
+            download_record(20, Some(61), "image", vec![]),
+            download_record(21, Some(61), "image", vec![]),
+        ];
+
+        reconcile_cover_reply_records("cover_reply", &mut records);
+
+        assert!(records.iter().all(|record| record.cover_published));
+        assert!(records
+            .iter()
+            .all(|record| record.published_message_ids.is_empty()));
+    }
+
+    #[test]
+    fn unknown_legacy_cover_is_not_assumed_complete_and_restore_requires_confirmation() {
+        let mut records = vec![
+            download_record(30, Some(71), "image", vec![]),
+            download_record(31, Some(71), "video", vec![]),
+        ];
+        reconcile_cover_reply_records("cover_reply", &mut records);
+
+        assert!(!records[0].cover_published);
+        assert!(!records[1].cover_published);
+        assert_eq!(restored_task_status("running", "cover_reply"), "error");
+        assert!(!should_schedule_task("error", true));
+    }
+
+    #[test]
+    fn cover_reply_restore_skips_legacy_image_only_albums() {
+        let mut records = vec![
+            download_record(10, Some(51), "image", vec![]),
+            download_record(11, Some(51), "image", vec![]),
+            download_record(12, Some(52), "video", vec![]),
+            download_record(13, Some(52), "image", vec![]),
+        ];
+
+        reconcile_cover_reply_records("cover_reply", &mut records);
+
+        assert!(records[0].cover_published);
+        assert!(records[1].cover_published);
+        assert!(!records[2].cover_published);
+        assert!(!records[3].cover_published);
+    }
+
+    fn download_record(
+        message_id: i32,
+        grouped_id: Option<i64>,
+        media_type: &str,
+        published_message_ids: Vec<i32>,
+    ) -> TgDownloadRecord {
+        TgDownloadRecord {
+            record_id: message_id as u64,
+            message_id,
+            file_name: format!("{message_id}.bin"),
+            original_file_name: format!("{message_id}.bin"),
+            local_path: Some(format!("/tmp/{message_id}.bin")),
+            processed_path: None,
+            checksum: None,
+            checksum_algorithm: None,
+            published_message_ids,
+            publish_root_message_id: None,
+            cover_published: false,
+            publish_in_progress: false,
+            media_type: media_type.into(),
+            caption: String::new(),
+            size: None,
+            grouped_id,
+            reply_to_message_id: None,
+            date: String::new(),
+            status: "downloaded".into(),
+            error: None,
+            deduplicated: false,
+            created_at: String::new(),
+        }
     }
 
     #[test]
@@ -1166,6 +1616,8 @@ mod tests {
             bot_id: None,
             target_chat_id: None,
             target_chat_type: None,
+            upload_mode: "account".into(),
+            upload_account_id: None,
             media_types: Vec::new(),
             caption_keywords: Vec::new(),
             target_count: 0,
@@ -1232,6 +1684,8 @@ mod tests {
             bot_id: None,
             target_chat_id: None,
             target_chat_type: None,
+            upload_mode: "account".into(),
+            upload_account_id: None,
             media_types: vec!["video".into()],
             caption_keywords: vec!["release".into()],
             target_count: 0,

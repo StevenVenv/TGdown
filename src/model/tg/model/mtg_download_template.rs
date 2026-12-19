@@ -59,6 +59,14 @@ impl TgDownloadTemplateModel {
     }
 
     fn to_dto(model: tg_download_template::Model) -> TgDownloadTemplate {
+        // `upload_mode` was added after the first template schema. Keep old
+        // templates that already publish through their historical Bot API
+        // route instead of silently switching them to the logged-in account.
+        let mut rules: TgTemplateRules =
+            serde_json::from_str(&model.rules_json).unwrap_or_default();
+        if !model.rules_json.contains("\"upload_mode\"") && rules.publish_mode != "none" {
+            rules.upload_mode = "bot".into();
+        }
         TgDownloadTemplate {
             id: model.id,
             name: model.name,
@@ -67,7 +75,7 @@ impl TgDownloadTemplateModel {
             order: model.download_order,
             media_types: split_values(&model.media_types),
             caption_keywords: split_values(&model.caption_keywords),
-            rules: serde_json::from_str(&model.rules_json).unwrap_or_default(),
+            rules,
             created_at: model
                 .created_at
                 .map(|value| value.to_string())

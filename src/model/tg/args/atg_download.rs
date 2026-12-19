@@ -61,6 +61,10 @@ pub struct TgDownloadTaskCreate {
     pub target_chat_id: Option<String>,
     #[serde(default)]
     pub target_chat_type: Option<String>,
+    #[serde(default)]
+    pub upload_mode: Option<String>,
+    #[serde(default, with = "option_string_or_i64")]
+    pub upload_account_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, Deserialize, Validate)]
@@ -89,6 +93,10 @@ pub struct TgDownloadTask {
     pub bot_id: Option<i64>,
     pub target_chat_id: Option<String>,
     pub target_chat_type: Option<String>,
+    #[serde(default)]
+    pub upload_mode: String,
+    #[serde(default, with = "option_string_or_i64")]
+    pub upload_account_id: Option<i64>,
     pub media_types: Vec<String>,
     pub caption_keywords: Vec<String>,
     pub target_count: u32,
@@ -117,6 +125,12 @@ pub struct TgDownloadRecord {
     pub checksum: Option<String>,
     pub checksum_algorithm: Option<String>,
     pub published_message_ids: Vec<i32>,
+    #[serde(default)]
+    pub publish_root_message_id: Option<i32>,
+    #[serde(default)]
+    pub cover_published: bool,
+    #[serde(default)]
+    pub publish_in_progress: bool,
     pub media_type: String,
     pub caption: String,
     pub size: Option<u64>,

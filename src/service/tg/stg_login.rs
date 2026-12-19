@@ -45,6 +45,13 @@ pub async fn login(VJson(arg): VJson<TgLoginParams>) -> impl IntoResponse {
 }
 
 async fn login_impl(arg: TgLoginParams) -> Result<TgLoginResult> {
+    login_impl_attempt(arg, true).await
+}
+
+async fn login_impl_attempt(
+    arg: TgLoginParams,
+    reset_invalid_session: bool,
+) -> Result<TgLoginResult> {
     arg.validate()
         .map_err(|e| Error::Message(format!("参数校验失败: {e}")))?;
 
@@ -53,9 +60,35 @@ async fn login_impl(arg: TgLoginParams) -> Result<TgLoginResult> {
     let entry = login_pool::get_or_create(arg.id, cfg.api_id, &cfg.session_path).await?;
     let mut sess = entry.lock().await;
     sess.expire_pending();
-    if matches!(sess.phase, Phase::Authorized { .. })
-        && !tg_groups::is_logged_in(&sess.client).await?
-    {
+    // The in-memory phase is reset when the service restarts, but the Telegram
+    // session file can still be authorized. Restore that state before handling
+    // a new phone/QR request; otherwise an already logged-in account receives
+    // AUTH_RESTART from auth.exportLoginToken and the UI loops on a dead QR.
+    let authorized = match tg_groups::is_logged_in(&sess.client).await {
+        Ok(value) => value,
+        Err(error)
+            if reset_invalid_session && error.to_string().contains("AUTH_KEY_UNREGISTERED") =>
+        {
+            drop(sess);
+            drop(entry);
+            login_pool::reset_invalid_session(arg.id, &cfg.session_path).await?;
+            return std::pin::Pin::from(Box::new(login_impl_attempt(arg, false))).await;
+        }
+        Err(error) => return Err(error),
+    };
+    if authorized {
+        if !matches!(sess.phase, Phase::Authorized { .. }) {
+            let me = sess
+                .client
+                .get_me()
+                .await
+                .map_err(|e| Error::Message(format!("读取 Telegram 账号资料失败: {e}")))?;
+            sess.set_phase(Phase::Authorized {
+                user_id: me.id().bare_id_unchecked(),
+                username: me.username().unwrap_or_default().into(),
+            });
+        }
+    } else if matches!(sess.phase, Phase::Authorized { .. }) {
         sess.set_phase(Phase::Idle);
     }
     // Explicitly starting a new phone or QR flow must discard pending tokens from

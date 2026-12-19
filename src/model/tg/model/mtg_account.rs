@@ -243,6 +243,33 @@ impl TgAccountModel {
         })
     }
 
+    /// Validate that an account can be used for MTProto publishing.
+    /// Bot accounts and accounts without a completed session must be rejected
+    /// while creating a download task instead of failing later in the worker.
+    pub async fn ensure_logged_in_personal(id: i64) -> Result<()> {
+        let db = DB().await;
+        let model = tg_account::Entity::find_by_id(id)
+            .one(db)
+            .await?
+            .ok_or_else(|| crate::common::error::Error::Message("上传账号不存在".into()))?;
+        if model.account_type != "tg" {
+            return Err(crate::common::error::Error::Message(
+                "上传账号必须是个人 TG 账号，不能使用机器人账号".into(),
+            ));
+        }
+        if model.status != "0" {
+            return Err(crate::common::error::Error::Message(
+                "上传账号已停用，请先启用账号".into(),
+            ));
+        }
+        if model.session_path.trim().is_empty() {
+            return Err(crate::common::error::Error::Message(
+                "上传账号尚未完成登录，请先登录 TG 账号".into(),
+            ));
+        }
+        Ok(())
+    }
+
     /// 登录成功后记录会话路径与时间
     pub async fn mark_login_success(id: i64, session_path: &str, username: &str) -> Result<String> {
         let db = DB().await;

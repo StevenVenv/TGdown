@@ -33,6 +33,8 @@ pub struct TgTemplateRules {
     pub caption_replacements: Vec<TgCaptionReplacement>,
     /// How hashtags in rendered captions are handled. `preserve` keeps source text unchanged.
     pub hashtag_mode: String,
+    /// Upload through the logged-in Telegram user account or the Bot API.
+    pub upload_mode: String,
     pub cover_source: String,
     /// Cover canvas layout. Non-original layouts letterbox media without cropping.
     pub cover_layout: String,
@@ -40,6 +42,21 @@ pub struct TgTemplateRules {
     pub publish_mode: String,
     pub video_send_mode: String,
     pub image_send_mode: String,
+    /// Generate a short preview video and a reply album of sampled frames.
+    pub preview_enabled: bool,
+    pub preview_duration_secs: u16,
+    pub preview_frame_count: u8,
+    #[serde(default, with = "option_string_or_i64")]
+    pub preview_account_id: Option<i64>,
+    pub preview_target_chat_id: Option<String>,
+    pub preview_target_chat_type: Option<String>,
+    /// original keeps the source caption, none sends no caption.
+    pub preview_caption_mode: String,
+    pub preview_send_interval_secs: u16,
+    /// Frame sampling compatibility: count uses preview_frame_count;
+    /// interval samples one frame every frame_interval_secs.
+    pub frame_mode: String,
+    pub frame_interval_secs: u16,
     pub bot_api_url: String,
     pub send_interval_secs: u16,
     pub retry_limit: u8,
@@ -79,12 +96,23 @@ impl Default for TgTemplateRules {
             caption_template: "{original_caption}".into(),
             caption_replacements: Vec::new(),
             hashtag_mode: "preserve".into(),
+            upload_mode: "account".into(),
             cover_source: "auto".into(),
             cover_layout: "landscape".into(),
             cover_count: 4,
             publish_mode: "none".into(),
             video_send_mode: "video".into(),
             image_send_mode: "photo".into(),
+            preview_enabled: false,
+            preview_duration_secs: 10,
+            preview_frame_count: 9,
+            preview_account_id: None,
+            preview_target_chat_id: None,
+            preview_target_chat_type: None,
+            preview_caption_mode: "original".into(),
+            preview_send_interval_secs: 2,
+            frame_mode: "count".into(),
+            frame_interval_secs: 60,
             bot_api_url: "https://api.telegram.org".into(),
             send_interval_secs: 1,
             retry_limit: 3,
@@ -101,7 +129,7 @@ impl Default for TgTemplateRules {
 
 impl TgTemplateRules {
     pub fn validate_rules(&self) -> std::result::Result<(), String> {
-        let choices: [(&str, &str, &[&str]); 14] = [
+        let choices: [(&str, &str, &[&str]); 15] = [
             (
                 "download_mode",
                 &self.download_mode,
@@ -139,6 +167,7 @@ impl TgTemplateRules {
                 &self.hashtag_mode,
                 &["preserve", "remove", "only", "normalize"],
             ),
+            ("upload_mode", &self.upload_mode, &["account", "bot"]),
             (
                 "cover_source",
                 &self.cover_source,
@@ -152,7 +181,14 @@ impl TgTemplateRules {
             (
                 "publish_mode",
                 &self.publish_mode,
-                &["none", "album", "individual", "cover_reply", "text_reply"],
+                &[
+                    "none",
+                    "album",
+                    "individual",
+                    "cover_reply",
+                    "text_reply",
+                    "forward",
+                ],
             ),
             (
                 "video_send_mode",
@@ -198,12 +234,45 @@ impl TgTemplateRules {
         if self.video_width > 7680 || self.image_max_width > 7680 {
             return Err("媒体宽度最多为 7680 像素".into());
         }
+        if self.preview_enabled {
+            if self.preview_duration_secs == 0 || self.preview_duration_secs > 3600 {
+                return Err("预览视频时长必须在 1 到 3600 秒之间".into());
+            }
+            if self.preview_frame_count > 36 {
+                return Err("预览取帧数量不能超过 36 张".into());
+            }
+            if !["count", "interval"].contains(&self.frame_mode.as_str()) {
+                return Err("预览取帧模式无效".into());
+            }
+            if self.frame_mode == "interval" && self.frame_interval_secs == 0 {
+                return Err("按间隔取帧时，间隔必须大于 0 秒".into());
+            }
+            if !["original", "none"].contains(&self.preview_caption_mode.as_str()) {
+                return Err("预览文案模式无效".into());
+            }
+            if self
+                .preview_target_chat_id
+                .as_deref()
+                .unwrap_or("")
+                .trim()
+                .is_empty()
+                || self
+                    .preview_target_chat_type
+                    .as_deref()
+                    .unwrap_or("")
+                    .trim()
+                    .is_empty()
+            {
+                return Err("启用预览发布时必须选择预览目标群组或频道".into());
+            }
+        }
         if self.video_crf > 51 || !(1..=100).contains(&self.image_quality) {
             return Err("视频质量或图片质量参数超出范围".into());
         }
         if !(1..=12).contains(&self.cover_count)
             || self.send_interval_secs > 3600
             || self.retry_limit > 20
+            || self.preview_send_interval_secs > 3600
         {
             return Err("封面数量、发送间隔或重试次数超出范围".into());
         }

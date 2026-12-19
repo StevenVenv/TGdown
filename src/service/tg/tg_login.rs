@@ -160,18 +160,36 @@ impl LoginSession {
             enums::auth::LoginToken,
             functions::auth::{ExportLoginToken, ImportLoginToken},
         };
-        let mut result = tokio::time::timeout(
-            std::time::Duration::from_secs(20),
-            self.client.invoke(&ExportLoginToken {
-                api_id,
-                api_hash: hash.into(),
-                except_ids: vec![],
-            }),
-        )
-        .await
-        .map_err(|_| {
+        let mut result = None;
+        for attempt in 0..2 {
+            let response = tokio::time::timeout(
+                std::time::Duration::from_secs(20),
+                self.client.invoke(&ExportLoginToken {
+                    api_id,
+                    api_hash: hash.into(),
+                    except_ids: vec![],
+                }),
+            )
+            .await
+            .map_err(|_| {
+                self.reset_pending_auth();
+                Error::Message("获取登录二维码超时，请检查代理后重试".into())
+            })?;
+            if !matches!(&response, Err(error) if error.is("AUTH_RESTART")) {
+                result = Some(response);
+                break;
+            }
+            // Telegram asks the client to restart the authorization exchange.
+            // Drain any stale update and immediately retry once with a fresh
+            // export request instead of returning a dead QR to the browser.
             self.reset_pending_auth();
-            Error::Message("获取登录二维码超时，请检查代理后重试".into())
+            if attempt == 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+            }
+        }
+        let mut result = result.ok_or_else(|| {
+            self.reset_pending_auth();
+            Error::Message("Telegram 要求重启登录流程，请重新生成二维码".into())
         })?;
         if let Ok(LoginToken::MigrateTo(m)) = &result {
             let dc_id = m.dc_id;
