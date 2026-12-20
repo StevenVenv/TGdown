@@ -1,3 +1,4 @@
+use crate::common::error::{Error, Result};
 use crate::model::prelude::*;
 pub use crate::model::tg::args::atg_account::*;
 pub use crate::model::tg::entity::tg_account::{self, ActiveModel, Model as TgAccountModel};
@@ -18,6 +19,35 @@ fn mask(secret: &str) -> String {
 }
 
 impl TgAccountModel {
+    fn account_type_label(account_type: &str) -> &'static str {
+        match account_type {
+            "bot" => "机器人",
+            _ => "TG 账号",
+        }
+    }
+
+    async fn ensure_unique_name(
+        db: &DatabaseConnection,
+        account_type: &str,
+        name: &str,
+        exclude_id: Option<i64>,
+    ) -> Result<()> {
+        let mut query = tg_account::Entity::find()
+            .filter(tg_account::Column::AccountType.eq(account_type))
+            .filter(tg_account::Column::Name.eq(name));
+        if let Some(id) = exclude_id {
+            query = query.filter(tg_account::Column::Id.ne(id));
+        }
+        if query.one(db).await?.is_some() {
+            return Err(Error::conflict(format!(
+                "{}名称“{}”已存在，请换一个名称",
+                Self::account_type_label(account_type),
+                name
+            )));
+        }
+        Ok(())
+    }
+
     /// 分页查询账号列表
     pub async fn list(arg: PageParams, search: TgAccountSearch) -> Result<ListData<TgAccountResp>> {
         let page_num = arg.page_num.unwrap_or(1);
@@ -80,10 +110,13 @@ impl TgAccountModel {
         let db = DB().await;
         let id = GID().await;
         let now = Local::now().naive_local();
+        let account_type = arg.account_type.trim().to_string();
+        let name = arg.name.trim().to_string();
+        Self::ensure_unique_name(db, &account_type, &name, None).await?;
         let model = tg_account::ActiveModel {
             id: Set(id),
-            account_type: Set(arg.account_type),
-            name: Set(arg.name),
+            account_type: Set(account_type),
+            name: Set(name),
             api_id: Set(arg.api_id),
             api_hash: Set(arg.api_hash),
             bot_token: Set(arg.bot_token),
@@ -106,8 +139,10 @@ impl TgAccountModel {
     pub async fn edit(arg: TgAccountEdit) -> Result<String> {
         let db = DB().await;
         if let Some(model) = tg_account::Entity::find_by_id(arg.id).one(db).await? {
+            let name = arg.name.trim().to_string();
+            Self::ensure_unique_name(db, &model.account_type, &name, Some(arg.id)).await?;
             let mut active_model: tg_account::ActiveModel = model.into();
-            active_model.name = Set(arg.name);
+            active_model.name = Set(name);
             if let Some(api_id) = arg.api_id {
                 active_model.api_id = Set(api_id);
             }
