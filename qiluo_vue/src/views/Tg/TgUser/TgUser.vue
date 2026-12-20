@@ -37,6 +37,7 @@ const { getList } = tableMethods
 const profiles = ref<Record<string, TgProfile>>({})
 const pendingProfiles = new Set<string>()
 let profileGeneration = 0
+const creatingAccount = ref(false)
 
 const loadProfile = async (row: TgAccountType) => {
   if (row.account_type !== 'tg' || row.status !== '0' || pendingProfiles.has(row.id)) return
@@ -195,26 +196,37 @@ const action = (row: Partial<TgAccountType>, type: 'add' | 'edit') => {
 }
 
 const addAction = async () => {
+  if (creatingAccount.value) return
   // 直接创建空 TG 账号记录并进入账号登录；账号名稍后可编辑。
-  const name = '新TG账号'
-  const res = await AddTgAccount({
-    account_type: 'tg',
-    name,
-    api_id: 0,
-    api_hash: '',
-    bot_token: '',
-    phone: '',
-    status: '0',
-    remark: ''
-  })
-  const matched = (res?.data || '').match(/(\d{10,})/)
-  if (!matched) {
-    ElMessage.error('账号已创建，但未能读取账号编号，请刷新后从列表登录')
+  creatingAccount.value = true
+  try {
+    const existingNames = new Set((dataList.value as TgAccountType[]).map((item) => item.name))
+    let name = '新TG账号'
+    let suffix = 2
+    while (existingNames.has(name)) name = \`新TG账号 \${suffix++}\`
+    const res = await AddTgAccount({
+      account_type: 'tg',
+      name,
+      api_id: 0,
+      api_hash: '',
+      bot_token: '',
+      phone: '',
+      status: '0',
+      remark: ''
+    })
+    const matched = (res?.data || '').match(/(\d{10,})/)
+    if (!matched) {
+      ElMessage.error('账号已创建，但未能读取账号编号，请刷新后从列表登录')
+      await getList()
+      return
+    }
     await getList()
-    return
+    loginRef.value?.open(matched[1], name)
+  } catch (error: any) {
+    ElMessage.error(error?.response?.data?.message || error?.message || '新增账号失败')
+  } finally {
+    creatingAccount.value = false
   }
-  await getList()
-  loginRef.value?.open(matched[1], name)
 }
 
 const save = async () => {
