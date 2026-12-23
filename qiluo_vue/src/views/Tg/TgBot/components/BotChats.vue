@@ -11,7 +11,8 @@ import type { TgBotChatType } from '@/api/tgbotchat'
 import { Table, TableColumn } from '@/components/Table'
 import { Dialog } from '@/components/Dialog'
 import { BaseButton } from '@/components/Button'
-import { ElTag, ElMessageBox, ElMessage, ElAlert, ElAvatar, ElInput } from 'element-plus'
+import { ElTag, ElMessageBox, ElMessage, ElAlert, ElAvatar, ElInput, ElPopover } from 'element-plus'
+import { chatTagType } from '../../components/chatType'
 
 /** 当前机器人账号 id */
 const botId = ref('')
@@ -62,8 +63,7 @@ watch([page_num, page_size], ([, size], [, previousSize]) => {
   }
   void getList()
 })
-const avatarCache = new Map<string, string>()
-const requestedAvatars = new Map<string, number>()
+const avatarCache = new Map<string, { url?: string; expires: number }>()
 let chatAvatarGeneration = 0
 
 /** 会话类型中文映射 */
@@ -130,7 +130,7 @@ const tableColumns = reactive<TableColumn[]>([
     slots: {
       default: (data: any) => {
         const t = typeMap[data.row.chat_type] || data.row.chat_type
-        return <ElTag type={data.row.chat_type === 'channel' ? 'danger' : 'info'}>{t}</ElTag>
+        return <ElTag type={chatTagType(data.row.chat_type)}>{t}</ElTag>
       }
     }
   },
@@ -176,7 +176,7 @@ const tableColumns = reactive<TableColumn[]>([
   {
     field: 'action',
     label: '操作',
-    width: 100,
+    width: 84,
     slots: {
       default: (data: any) => (
         <BaseButton
@@ -200,50 +200,40 @@ const chatReference = ref('')
 const addLoading = ref(false)
 const addError = ref('')
 
+const resetBotAvatars = (id: string) => {
+  chatAvatarGeneration++
+  for (const key of avatarCache.keys()) {
+    if (key.startsWith(id + ':')) avatarCache.delete(key)
+  }
+}
+
 watch(dataList, (rows) => {
-  const generation = chatAvatarGeneration
+  const generation = ++chatAvatarGeneration
   const requestedBotId = botId.value
+  const isCurrent = () =>
+    active && visible.value && generation === chatAvatarGeneration && requestedBotId === botId.value
   const pending = (rows as TgBotChatType[]).filter((row) => {
     if (row.avatar_data_url) return false
-    const key = requestedBotId + ':' + row.chat_id
-    if (avatarCache.has(key)) {
-      row.avatar_data_url = avatarCache.get(key)
-      return false
-    }
-    const attemptedAt = requestedAvatars.get(key)
-    if (attemptedAt && Date.now() - attemptedAt < 5 * 60 * 1000) return false
-    return true
+    const cached = avatarCache.get(requestedBotId + ':' + row.chat_id)
+    if (!cached || cached.expires <= Date.now()) return true
+    row.avatar_data_url = cached.url
+    return false
   })
   let cursor = 0
   const worker = async () => {
-    while (cursor < pending.length) {
-      if (
-        !active ||
-        !visible.value ||
-        generation !== chatAvatarGeneration ||
-        requestedBotId !== botId.value
-      )
-        return
+    while (isCurrent() && cursor < pending.length) {
       const row = pending[cursor++]
       const key = requestedBotId + ':' + row.chat_id
-      requestedAvatars.set(key, Date.now())
       try {
         const res = await GetTgBotChatAvatar({ bot_id: requestedBotId, chat_id: row.chat_id })
-        if (
-          !active ||
-          !visible.value ||
-          generation !== chatAvatarGeneration ||
-          requestedBotId !== botId.value
-        )
-          return
-        const dataUrl = res?.data || undefined
-        if (dataUrl) avatarCache.set(key, dataUrl)
-        const currentRow = (dataList.value as TgBotChatType[]).find(
-          (item) => item.chat_id === row.chat_id
-        )
-        if (currentRow) currentRow.avatar_data_url = dataUrl
+        if (!isCurrent()) return
+        const url = res.data || undefined
+        row.avatar_data_url = url
+        // Only cache completed requests. Closing or switching pages must allow a retry.
+        if (avatarCache.size >= 128) avatarCache.delete(avatarCache.keys().next().value!)
+        avatarCache.set(key, { url, expires: Date.now() + (url ? 30 : 5) * 60_000 })
       } catch {
-        // Chats without a public photo keep their initial fallback.
+        // Keep the initial on network errors and retry the next time the list is opened.
       }
     }
   }
@@ -262,6 +252,7 @@ const handleSync = async () => {
     const res = await SyncTgBotChat({ bot_id: requestedBotId })
     if (res && isCurrentDialog(dialog) && requestedBotId === botId.value) {
       syncResult.value = res.data || '同步完成'
+      resetBotAvatars(requestedBotId)
       await getList()
     }
   } catch (error: any) {
@@ -292,6 +283,7 @@ const handleAdd = async () => {
       syncError.value = ''
       chatReference.value = ''
       showAdd.value = false
+      resetBotAvatars(requestedBotId)
       await getList()
     }
   } catch (error: any) {
@@ -323,7 +315,9 @@ const delAction = async (row: TgBotChatType) => {
     await DelTgBotChat({ id: row.id })
     if (!isCurrentDialog(dialog)) return
     ElMessage.success('已移除')
-    await getList()
+    avatarCache.delete(botId.value + ':' + row.chat_id)
+    if (dataList.value.length === 1 && page_num.value > 1) page_num.value--
+    else await getList()
   } catch (error: any) {
     if (isCurrentDialog(dialog)) {
       ElMessage.error(error?.response?.data?.message || error?.message || '移除失败')
@@ -353,7 +347,6 @@ onBeforeUnmount(() => {
   active = false
   invalidateDialog()
   avatarCache.clear()
-  requestedAvatars.clear()
 })
 
 /** 打开弹窗并加载该机器人的会话 */
@@ -382,21 +375,8 @@ defineExpose({ open })
     :title="`${botName} · 所在群聊与频道`"
     width="min(1100px, calc(100vw - 32px))"
     max-height="min(600px, calc(100dvh - 180px))"
+    fit-content
   >
-    <ElAlert type="info" :show-icon="false" class="mb-12px" title="已加入的群组或频道没有显示？">
-      <p
-        >Telegram 不提供机器人全部会话列表，只保留最近 24
-        小时尚未被消费的更新；较早加入或已由其他程序处理的会话可能不会出现在同步结果中。</p
-      >
-      <p
-        >群组：发送
-        /start@机器人用户名后同步，隐私模式下普通消息可能无法触发。频道：确认机器人是管理员，发布一条新消息后同步。</p
-      >
-      <p
-        >也可通过 @用户名或 Chat ID 添加已有群组/频道。私有会话请使用负数 Chat
-        ID，邀请链接不支持。</p
-      >
-    </ElAlert>
     <div class="tg-bot-chats__toolbar">
       <BaseButton type="primary" :loading="syncLoading" :disabled="addLoading" @click="handleSync"
         >立即同步</BaseButton
@@ -404,6 +384,24 @@ defineExpose({ open })
       <BaseButton :disabled="syncLoading || addLoading" @click="showAdd = !showAdd">
         {{ showAdd ? '收起添加' : '添加群组/频道' }}
       </BaseButton>
+      <ElPopover
+        trigger="click"
+        placement="bottom-start"
+        width="min(340px, calc(100vw - 32px))"
+        title="已加入的群组或频道没有显示？"
+      >
+        <template #reference>
+          <button type="button" class="tg-bot-chats__help" aria-label="查看会话同步说明">?</button>
+        </template>
+        <p>Telegram 仅提供最近 24 小时内未被其他程序处理的更新，无法列出机器人的所有会话。</p>
+        <p class="mt-8px"
+          >群组：发送 /start@机器人用户名
+          后同步。隐私模式下普通消息可能无效。频道：确认机器人是管理员，发布新消息后同步。</p
+        >
+        <p class="mt-8px"
+          >也可以通过 @用户名 或 Chat ID 添加。私有群组或频道请使用负数 Chat ID，不支持邀请链接。</p
+        >
+      </ElPopover>
     </div>
     <form v-if="showAdd" class="tg-bot-chats__add" @submit.prevent="handleAdd">
       <label for="tg-bot-chat-reference">群组/频道</label>
@@ -471,9 +469,32 @@ defineExpose({ open })
 
 .tg-bot-chats__toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   margin-bottom: 12px;
+
+  .el-button + .el-button {
+    margin-left: 0;
+  }
+}
+
+.tg-bot-chats__help {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  color: var(--el-text-color-regular);
+  cursor: pointer;
+  background: transparent;
+  border: 1px solid var(--el-border-color-darker);
+  border-radius: 50%;
+
+  &:hover,
+  &:focus-visible {
+    color: var(--el-color-primary);
+    border-color: currentColor;
+  }
 }
 
 .tg-bot-chats__add {

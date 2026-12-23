@@ -1,6 +1,6 @@
 <script setup lang="tsx">
 import { onBeforeUnmount, reactive, ref, unref, watch } from 'vue'
-import { GetTgAccountList, AddTgAccount, EditTgAccount, DelTgAccount } from '@/api/tgaccount'
+import { GetTgAccountList, AddTgAccount, DelTgAccount } from '@/api/tgaccount'
 import type { TgAccountType } from '@/api/tgaccount'
 import { GetTgProfile } from '@/api/tglogin'
 import type { TgProfile } from '@/api/tglogin'
@@ -8,11 +8,9 @@ import { useTable } from '@/hooks/web/useTable'
 import { Table, TableColumn } from '@/components/Table'
 import { Search } from '@/components/Search'
 import { FormSchema } from '@/components/Form'
-import { ContentWrap } from '@/components/ContentWrap'
-import { Dialog } from '@/components/Dialog'
+import TgPage from '@/views/Tg/components/TgPage.vue'
 import { BaseButton } from '@/components/Button'
-import { ElTag, ElMessageBox, ElMessage, ElAvatar } from 'element-plus'
-import Write from './components/Write.vue'
+import { ElTag, ElAlert, ElMessageBox, ElMessage, ElAvatar } from 'element-plus'
 import LoginDialog from './components/LoginDialog.vue'
 import GroupsDialog from './components/GroupsDialog.vue'
 
@@ -36,17 +34,24 @@ const { tableRegister, tableState, tableMethods } = useTable({
   }
 })
 
-const { dataList, loading, total, page_size, page_num } = tableState
+const { dataList, loading, loadError, total, page_size, page_num } = tableState
 const { getList } = tableMethods
 
 const profiles = ref<Record<string, TgProfile>>({})
-const pendingProfiles = new Set<string>()
+const pendingProfiles = new Map<string, number>()
 let profileGeneration = 0
 const creatingAccount = ref(false)
 
 const loadProfile = async (row: TgAccountType) => {
-  if (row.account_type !== 'tg' || row.status !== '0' || pendingProfiles.has(row.id)) return
-  pendingProfiles.add(row.id)
+  if (
+    row.account_type !== 'tg' ||
+    row.status !== '0' ||
+    !(row.session_path || row.last_login_at) ||
+    pendingProfiles.has(row.id) ||
+    profiles.value[row.id]
+  )
+    return
+  pendingProfiles.set(row.id, profileGeneration)
   const generation = profileGeneration
   try {
     const res = await GetTgProfile({ id: row.id })
@@ -54,7 +59,7 @@ const loadProfile = async (row: TgAccountType) => {
   } catch {
     // Accounts without a valid active session keep the initial fallback.
   } finally {
-    pendingProfiles.delete(row.id)
+    if (pendingProfiles.get(row.id) === generation) pendingProfiles.delete(row.id)
   }
 }
 
@@ -72,6 +77,18 @@ onBeforeUnmount(() => {
   profileGeneration++
 })
 
+const displayName = (row: TgAccountType) =>
+  profiles.value[row.id]?.display_name ||
+  row.display_name ||
+  (/^新TG账号 \d+$/.test(row.name) ? (row.last_login_at ? 'TG 账号' : '待登录') : row.name)
+
+const onLoggedIn = (id: string) => {
+  profileGeneration++
+  pendingProfiles.clear()
+  delete profiles.value[id]
+  void getList()
+}
+
 const tableColumns = reactive<TableColumn[]>([
   {
     field: 'index',
@@ -85,7 +102,7 @@ const tableColumns = reactive<TableColumn[]>([
           <div class="flex items-center gap-8px">
             <span>{data.$index + 1}</span>
             <ElAvatar size={32} src={profile?.avatar_data_url || undefined}>
-              {(row.name || '?').slice(0, 1)}
+              {(displayName(row) || '?').slice(0, 1)}
             </ElAvatar>
           </div>
         )
@@ -95,23 +112,28 @@ const tableColumns = reactive<TableColumn[]>([
   {
     field: 'name',
     label: '账号名称',
+    minWidth: 150,
     slots: {
       default: (data: any) => {
         const row = data.row as TgAccountType
-        return <span class="font-600 truncate">{row.name}</span>
+        return <span class="font-600 truncate">{displayName(row)}</span>
       }
     }
   },
   {
     field: 'phone',
     label: '手机号',
+    minWidth: 147,
     slots: {
-      default: (data: any) => <span>{data.row.phone || '—'}</span>
+      default: (data: any) => (
+        <span>{profiles.value[data.row.id]?.phone || data.row.phone || '—'}</span>
+      )
     }
   },
   {
     field: 'status',
     label: '状态',
+    minWidth: 78,
     slots: {
       default: (data: any) =>
         data.row.status === '0' ? (
@@ -124,6 +146,7 @@ const tableColumns = reactive<TableColumn[]>([
   {
     field: 'last_login_at',
     label: '最近登录',
+    minWidth: 168,
     slots: {
       default: (data: any) => <span>{data.row.last_login_at || '未登录'}</span>
     }
@@ -131,6 +154,7 @@ const tableColumns = reactive<TableColumn[]>([
   {
     field: 'remark',
     label: '备注',
+    minWidth: 95,
     slots: {
       default: (data: any) => <span>{data.row.remark || '—'}</span>
     }
@@ -138,16 +162,14 @@ const tableColumns = reactive<TableColumn[]>([
   {
     field: 'action',
     label: '操作',
-    width: 380,
+    width: 222,
+    fixed: 'right',
     slots: {
       default: (data: any) => {
         const row = data.row as TgAccountType
         return (
           <>
-            <BaseButton type="primary" size="small" onClick={() => action(row, 'edit')}>
-              编辑
-            </BaseButton>
-            <BaseButton type="success" size="small" class="ml-8px" onClick={() => openLogin(row)}>
+            <BaseButton type="success" size="small" onClick={() => openLogin(row)}>
               登录
             </BaseButton>
             <BaseButton size="small" class="ml-8px" onClick={() => openGroups(row)}>
@@ -180,41 +202,23 @@ const searchSchema = reactive<FormSchema[]>([
 const searchParams = ref({})
 const setSearchParams = (data: any) => {
   searchParams.value = data
-  getList()
+  if (page_num.value === 1) void getList()
+  else page_num.value = 1
 }
 
 /** 登录弹窗 */
 const loginRef = ref<any>()
 const groupsRef = ref<any>()
 const openGroups = (row: any) => {
-  groupsRef.value?.open(row.id, row.name)
+  groupsRef.value?.open(row.id, displayName(row))
 }
 const openLogin = (row: any) => {
-  loginRef.value?.open(row.id, row.name)
-}
-
-const dialogVisible = ref(false)
-const dialogTitle = ref('')
-const actionType = ref<'add' | 'edit'>('add')
-const currentRow = ref<Partial<TgAccountType>>({})
-const writeRef = ref<any>()
-const saveLoading = ref(false)
-let dialogGeneration = 0
-watch(dialogVisible, () => dialogGeneration++, { flush: 'sync' })
-
-/** 打开新增/编辑弹窗 */
-const action = (row: Partial<TgAccountType>, type: 'add' | 'edit') => {
-  if (saveLoading.value) return
-  dialogGeneration++
-  dialogTitle.value = type === 'edit' ? '编辑 TG 账号' : '新增 TG 账号'
-  actionType.value = type
-  currentRow.value = row
-  dialogVisible.value = true
+  loginRef.value?.open(row.id, displayName(row))
 }
 
 const addAction = async () => {
   if (creatingAccount.value) return
-  // 直接创建空 TG 账号记录并进入账号登录；账号名稍后可编辑。
+  // 临时别名仅用于本地去重，登录后显示 Telegram 名称。
   creatingAccount.value = true
   try {
     const name = '新TG账号 ' + Date.now()
@@ -236,43 +240,11 @@ const addAction = async () => {
       return
     }
     await getList()
-    if (active) loginRef.value?.open(matched[1], name)
+    if (active) loginRef.value?.open(matched[1], '新 TG 账号')
   } catch (error: any) {
     if (active) ElMessage.error(error?.response?.data?.message || error?.message || '新增账号失败')
   } finally {
     creatingAccount.value = false
-  }
-}
-
-const save = async () => {
-  if (saveLoading.value || !dialogVisible.value) return
-  const generation = dialogGeneration
-  const type = actionType.value
-  const id = currentRow.value.id
-  const isCurrent = () => active && generation === dialogGeneration
-  saveLoading.value = true
-  try {
-    const formData = await unref(writeRef)?.submit()
-    if (!formData || !isCurrent()) return
-    if (type === 'edit') {
-      await EditTgAccount({ ...formData, id: id as string })
-      if (!active) return
-      ElMessage.success('修改成功')
-      if (id) delete profiles.value[id]
-    } else {
-      const res = await AddTgAccount(formData)
-      if (!active) return
-      ElMessage.success('新增成功')
-      const matched = String(res?.data || '').match(/id:\s*(\d+)\s*$/)
-      if (!matched) ElMessage.warning('账号已创建，请从列表中选择账号完成登录')
-      else if (isCurrent()) loginRef.value?.open(matched[1], formData.name)
-    }
-    if (isCurrent()) dialogVisible.value = false
-    await getList()
-  } catch (error: any) {
-    if (active) ElMessage.error(error?.response?.data?.message || error?.message || '保存失败')
-  } finally {
-    saveLoading.value = false
   }
 }
 
@@ -304,36 +276,48 @@ const delAction = async (row: TgAccountType) => {
 </script>
 
 <template>
-  <ContentWrap>
-    <Search :schema="searchSchema" @reset="setSearchParams" @search="setSearchParams" />
-    <div class="mb-10px">
-      <BaseButton type="primary" :loading="creatingAccount" @click="addAction()"
-        >新增账号</BaseButton
-      >
-    </div>
+  <TgPage
+    title="TG 个人账号"
+    description="登录个人账号后，即可查看已加入的群组与频道，并用于创建下载任务。"
+    icon="vi-ep:user"
+  >
+    <template #actions>
+      <BaseButton type="primary" :loading="creatingAccount" @click="addAction()">
+        新增账号
+      </BaseButton>
+    </template>
+    <Search
+      :schema="searchSchema"
+      :search-loading="loading"
+      :reset-loading="loading"
+      @reset="setSearchParams"
+      @search="setSearchParams"
+    />
+    <ElAlert
+      v-if="loadError"
+      :title="loadError"
+      :description="
+        dataList.length ? '当前显示上次成功加载的数据，请重试获取最新结果。' : undefined
+      "
+      type="error"
+      show-icon
+      :closable="false"
+      class="mb-16px"
+    >
+      <BaseButton :loading="loading" size="small" @click="getList">重新加载</BaseButton>
+    </ElAlert>
     <Table
+      v-if="!loadError || dataList.length"
       v-model:page-size="page_size"
       v-model:current-page="page_num"
+      empty-text="暂无个人账号，可新增账号并完成登录，或调整筛选条件"
       :columns="tableColumns"
       :data="dataList"
       :loading="loading"
-      :pagination="{ total }"
+      :pagination="{ total, pagerCount: 5 }"
       @register="tableRegister"
     />
-    <LoginDialog ref="loginRef" @success="getList()" />
+    <LoginDialog ref="loginRef" @success="onLoggedIn" />
     <GroupsDialog ref="groupsRef" />
-    <Dialog v-model="dialogVisible" :title="dialogTitle" max-height="600px">
-      <Write
-        v-if="dialogVisible"
-        ref="writeRef"
-        :key="[actionType, currentRow.id || 'new'].join(':')"
-        :current-row="currentRow"
-        :action-type="actionType"
-      />
-      <template #footer>
-        <BaseButton :disabled="saveLoading" @click="dialogVisible = false">取消</BaseButton>
-        <BaseButton type="primary" :loading="saveLoading" @click="save">确定</BaseButton>
-      </template>
-    </Dialog>
-  </ContentWrap>
+  </TgPage>
 </template>

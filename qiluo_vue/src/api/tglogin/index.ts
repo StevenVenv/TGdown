@@ -36,10 +36,13 @@ export interface TgChatItem {
   title: string
   username: string
   joined: boolean
+  photo_id?: string | null
   avatar_data_url?: string | null
 }
 
 export interface TgProfile {
+  display_name?: string
+  phone?: string | null
   avatar_data_url: string | null
 }
 
@@ -48,7 +51,10 @@ export const DoTgLogin = (data: TgLoginParams): Promise<IResponse<TgLoginResult>
   return request.post({ url: TgLoginApi.Do, data, timeout: 45000 })
 }
 
-export const GetTgGroups = (params: { id: string }): Promise<IResponse<TgChatItem[]>> => {
+export const GetTgGroups = (params: {
+  id: string
+  refresh?: boolean
+}): Promise<IResponse<TgChatItem[]>> => {
   return request.get({ url: TgLoginApi.Groups, params, timeout: 30000 })
 }
 

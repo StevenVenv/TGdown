@@ -46,7 +46,7 @@ async fn sync_impl(bot_id: i64) -> Result<String> {
     }
 
     if chats.is_empty() {
-        return Ok("未发现可同步的会话。Telegram 只保留最近 24 小时未被消费的更新。群组内请发送 /start@机器人用户名，频道内请确认机器人是管理员并发布一条新消息，再同步；也可通过 @用户名或 Chat ID 添加已有群组/频道。".to_string());
+        return Ok("未发现可同步的会话，可手动添加或点击「?」查看说明。".to_string());
     }
 
     // 3. 逐个查询权限并落库

@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, onMounted, onBeforeUnmount, watch } from 'vue'
-import { GetTgProxy, SaveTgProxy, TestTgProxy, TestSavedTgProxy } from '@/api/tgproxy'
-import type { ProxyTestResult } from '@/api/tgproxy'
-import { ContentWrap } from '@/components/ContentWrap'
+import { GetTgProxy, SaveTgProxy, TestDirectTg, TestTgProxy, TestSavedTgProxy } from '@/api/tgproxy'
+import type { DirectResult, ProxyTestResult } from '@/api/tgproxy'
+import TgPage from '@/views/Tg/components/TgPage.vue'
 import { BaseButton } from '@/components/Button'
 import {
   ElForm,
@@ -11,6 +11,7 @@ import {
   ElInputNumber,
   ElSwitch,
   ElAlert,
+  ElTag,
   ElMessage
 } from 'element-plus'
 
@@ -20,6 +21,27 @@ const testing = ref(false)
 const loadError = ref('')
 const busy = computed(() => loading.value || saving.value || testing.value)
 let active = true
+
+const directLabels = { account: '个人账号', bot: '机器人' } as const
+const directLoading = ref(false)
+const directResult = ref<DirectResult | null>(null)
+const directError = ref(false)
+
+const checkDirect = async () => {
+  if (directLoading.value) return
+  directLoading.value = true
+  directError.value = false
+  try {
+    const res = await TestDirectTg()
+    if (!active) return
+    if (!res?.data?.account || !res.data.bot) throw new Error('未收到直连检测结果')
+    directResult.value = res.data
+  } catch {
+    if (active) directError.value = true
+  } finally {
+    if (active) directLoading.value = false
+  }
+}
 
 const form = ref({
   enable: '0',
@@ -165,21 +187,38 @@ const handleSave = async () => {
   }
 }
 
-onMounted(() => load())
+onMounted(() => {
+  void checkDirect()
+  void load()
+})
 onBeforeUnmount(() => {
   active = false
 })
 </script>
 
 <template>
-  <ContentWrap>
-    <ElAlert
-      type="info"
-      show-icon
-      :closable="false"
-      class="mb-16px"
-      title="配置 SOCKS5 代理后，TG 账号登录与消息拉取都会通过该代理连接 Telegram。检测通过代理访问 Cloudflare，不代表 Telegram 一定可用。"
-    />
+  <TgPage
+    title="代理设置"
+    description="配置 Telegram 连接使用的 SOCKS5 代理，并检查网络连通性。"
+    icon="vi-ep:connection"
+  >
+    <section class="tg-proxy__direct" aria-labelledby="tg-direct-title">
+      <h2 id="tg-direct-title">本机直连 Telegram</h2>
+      <div class="tg-proxy__checks" role="status" :aria-busy="directLoading">
+        <span v-if="directLoading">正在检测服务器直连…</span>
+        <span v-else-if="directError" class="tg-proxy__error">检测未完成，请重试</span>
+        <template v-else-if="directResult">
+          <span v-for="(label, key) in directLabels" :key="key" class="tg-proxy__check">
+            {{ label }}
+            <ElTag :type="directResult[key].ok ? 'success' : 'danger'" size="small">
+              {{ directResult[key].message }}
+            </ElTag>
+            <span v-if="directResult[key].ok">{{ directResult[key].latency_ms }} ms</span>
+          </span>
+        </template>
+      </div>
+      <BaseButton size="small" :loading="directLoading" @click="checkDirect">重新检测</BaseButton>
+    </section>
 
     <ElAlert
       v-if="loadError"
@@ -193,111 +232,267 @@ onBeforeUnmount(() => {
       >重新加载</BaseButton
     >
 
-    <ElForm
-      :model="form"
-      :disabled="busy || !!loadError"
-      label-width="110px"
-      style="max-width: 560px"
-      v-loading="loading"
-    >
-      <ElFormItem label="启用代理">
-        <ElSwitch v-model="form.enable" active-value="1" inactive-value="0" />
-      </ElFormItem>
-
-      <ElFormItem label="代理类型">
-        <ElInput v-model="form.proxy_type" disabled />
-      </ElFormItem>
-
-      <ElFormItem label="代理地址">
-        <ElInput v-model="form.host" placeholder="如 127.0.0.1 或 example.com" />
-      </ElFormItem>
-
-      <ElFormItem label="端口">
-        <ElInputNumber
-          v-model="form.port"
-          :min="1"
-          :max="65535"
-          :precision="0"
-          controls-position="right"
-          style="width: 100%"
-        />
-      </ElFormItem>
-
-      <ElFormItem label="用户名">
-        <ElInput v-model="form.username" placeholder="选填，无认证可留空" />
-      </ElFormItem>
-
-      <ElFormItem label="密码">
-        <ElInput
-          v-model="form.password"
-          type="password"
-          show-password
-          :disabled="clearPassword"
-          :placeholder="hasPassword ? '已保存，留空表示不修改' : '选填'"
-        />
-      </ElFormItem>
-
-      <div v-if="hasPassword" class="mb-16px text-13px text-gray-500">
-        保存时留空保留原密码。更换地址、端口或用户名时，请重新输入或清除密码。
-        <div>保存时清除原密码 <ElSwitch v-model="clearPassword" /></div>
-      </div>
-
-      <ElFormItem label="备注">
-        <ElInput v-model="form.remark" type="textarea" :rows="2" placeholder="选填" />
-      </ElFormItem>
-
-      <ElFormItem>
-        <BaseButton
-          type="primary"
-          :loading="saving"
+    <div class="tg-proxy__layout">
+      <section class="tg-proxy__section" aria-labelledby="tg-proxy-connection">
+        <h2 id="tg-proxy-connection" class="tg-proxy__heading">连接配置</h2>
+        <p class="tg-proxy__description">保存后，TG 账号登录与消息拉取将按此配置连接。</p>
+        <ElForm
+          :model="form"
           :disabled="busy || !!loadError"
-          @click="handleSave"
-          >保存</BaseButton
+          label-position="top"
+          class="tg-proxy__form"
+          v-loading="loading"
         >
-        <BaseButton
-          class="ml-8px"
-          :loading="testing && !checkingSaved"
-          :disabled="busy || !!loadError"
-          @click="handleTest"
-          >测试草稿</BaseButton
-        >
-        <BaseButton
-          class="ml-8px"
-          :loading="checkingSaved"
-          :disabled="busy || !!loadError || !hasSavedProxy"
-          @click="handleTestSaved"
-          >测试已保存配置</BaseButton
-        >
-      </ElFormItem>
-    </ElForm>
+          <ElFormItem label="启用代理">
+            <ElSwitch v-model="form.enable" active-value="1" inactive-value="0" />
+            <span class="tg-proxy__switch-label">{{ form.enable === '1' ? '启用' : '停用' }}</span>
+          </ElFormItem>
 
-    <!-- 测试结果 -->
-    <div v-if="testResult" class="mt-8px" style="max-width: 560px">
-      <ElAlert
-        :type="testResult.ok ? 'success' : 'error'"
-        show-icon
-        :closable="false"
-        :title="testResult.message"
+          <ElFormItem label="代理类型">
+            <ElInput v-model="form.proxy_type" disabled />
+          </ElFormItem>
+
+          <ElFormItem label="代理地址">
+            <ElInput v-model="form.host" placeholder="如 127.0.0.1 或 example.com" />
+          </ElFormItem>
+
+          <ElFormItem label="端口">
+            <ElInputNumber
+              v-model="form.port"
+              :min="1"
+              :max="65535"
+              :precision="0"
+              controls-position="right"
+              style="width: 100%"
+            />
+          </ElFormItem>
+
+          <ElFormItem label="用户名">
+            <ElInput v-model="form.username" placeholder="选填，无认证可留空" />
+          </ElFormItem>
+
+          <ElFormItem label="密码">
+            <ElInput
+              v-model="form.password"
+              type="password"
+              show-password
+              :disabled="clearPassword"
+              :placeholder="hasPassword ? '已保存，留空表示不修改' : '选填'"
+            />
+          </ElFormItem>
+
+          <div v-if="hasPassword" class="mb-16px text-13px text-gray-500">
+            保存时留空保留原密码。更换地址、端口或用户名时，请重新输入或清除密码。
+            <div>保存时清除原密码 <ElSwitch v-model="clearPassword" /></div>
+          </div>
+
+          <ElFormItem label="备注">
+            <ElInput v-model="form.remark" type="textarea" :rows="2" placeholder="选填" />
+          </ElFormItem>
+
+          <ElFormItem class="tg-proxy__actions">
+            <BaseButton
+              type="primary"
+              :loading="saving"
+              :disabled="busy || !!loadError"
+              @click="handleSave"
+              >保存</BaseButton
+            >
+            <BaseButton
+              :loading="testing && !checkingSaved"
+              :disabled="busy || !!loadError"
+              @click="handleTest"
+              >测试草稿</BaseButton
+            >
+            <BaseButton
+              :loading="checkingSaved"
+              :disabled="busy || !!loadError || !hasSavedProxy"
+              @click="handleTestSaved"
+              >测试已保存配置</BaseButton
+            >
+          </ElFormItem>
+        </ElForm>
+      </section>
+
+      <aside
+        class="tg-proxy__section tg-proxy__status"
+        aria-labelledby="tg-proxy-status"
+        aria-live="polite"
       >
-        <div v-if="testResult.exit_ip" class="text-13px">出口 IP：{{ testResult.exit_ip }}</div>
-      </ElAlert>
-    </div>
+        <h2 id="tg-proxy-status" class="tg-proxy__heading">连通性检测</h2>
+        <p class="tg-proxy__description"
+          >代理测试通过 Cloudflare 检查出口，不代表 Telegram 一定可用。测试草稿不会保存配置。</p
+        >
 
-    <!-- 历史检测结果 -->
-    <div class="mt-16px text-14px" style="max-width: 560px">
-      <div class="font-600 mb-8px">已保存配置的最近一次检测</div>
-      <div v-if="!lastCheckAt" class="text-gray-400">尚未检测</div>
-      <div v-else>
-        <div>
-          结果：
-          <span :class="lastCheckOk === '1' ? 'text-green-600' : 'text-red-500'">
-            {{ lastCheckOk === '1' ? '连通正常' : '连接失败' }}
-          </span>
-          <span v-if="lastCheckOk === '1'" class="ml-8px">延迟 {{ lastLatency }} ms</span>
+        <!-- 测试结果 -->
+        <div v-if="testResult" class="mb-16px">
+          <ElAlert
+            :type="testResult.ok ? 'success' : 'error'"
+            show-icon
+            :closable="false"
+            :title="testResult.message"
+          >
+            <div v-if="testResult.exit_ip" class="text-13px">出口 IP：{{ testResult.exit_ip }}</div>
+          </ElAlert>
         </div>
-        <div class="text-gray-500 text-13px">时间：{{ lastCheckAt }}</div>
-        <div v-if="lastError" class="text-red-500 text-13px">错误：{{ lastError }}</div>
-      </div>
+
+        <!-- 历史检测结果 -->
+        <div class="tg-proxy__history">
+          <h3 class="tg-proxy__subheading">已保存配置的最近一次检测</h3>
+          <p v-if="loading" class="tg-proxy__description">正在读取检测记录…</p>
+          <p v-else-if="loadError" class="tg-proxy__description">检测记录读取失败，请重新加载。</p>
+          <p v-else-if="!lastCheckAt" class="tg-proxy__description">尚未检测</p>
+          <div v-else>
+            <div class="tg-proxy__result">
+              <ElTag :type="lastCheckOk === '1' ? 'success' : 'danger'" effect="light">
+                {{ lastCheckOk === '1' ? '连通正常' : '连接失败' }}
+              </ElTag>
+              <span v-if="lastCheckOk === '1'">延迟 {{ lastLatency }} ms</span>
+            </div>
+            <p class="tg-proxy__description">检测时间：{{ lastCheckAt }}</p>
+            <p v-if="lastError" class="tg-proxy__error">错误：{{ lastError }}</p>
+          </div>
+        </div>
+      </aside>
     </div>
-  </ContentWrap>
+  </TgPage>
 </template>
+
+<style scoped lang="less">
+.tg-proxy__direct {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 20px;
+  padding: 12px 16px;
+  margin-bottom: 16px;
+  background: var(--el-fill-color-light);
+  border-radius: 8px;
+  color: var(--el-text-color-regular);
+  font-size: 13px;
+
+  h2 {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--el-text-color-primary);
+  }
+}
+
+.tg-proxy__checks {
+  flex: 1 1 auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  font-variant-numeric: tabular-nums;
+
+  .tg-proxy__error {
+    margin: 0;
+  }
+}
+
+.tg-proxy__check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tg-proxy__layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(260px, 1fr);
+  align-items: start;
+  gap: 20px;
+}
+
+.tg-proxy__section {
+  min-width: 0;
+  padding: 24px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 12px;
+}
+
+.tg-proxy__heading {
+  margin: 0 0 8px;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+}
+
+.tg-proxy__description {
+  margin: 0 0 20px;
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.tg-proxy__form {
+  max-width: 640px;
+}
+
+.tg-proxy__switch-label {
+  margin-left: 10px;
+  color: var(--el-text-color-regular);
+}
+
+.tg-proxy__actions {
+  margin-bottom: 0;
+
+  :deep(.el-form-item__content) {
+    gap: 10px;
+  }
+
+  :deep(.el-button + .el-button) {
+    margin-left: 0;
+  }
+}
+
+.tg-proxy__status {
+  background: var(--el-fill-color-lighter);
+}
+
+.tg-proxy__subheading {
+  margin: 0 0 12px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.tg-proxy__result {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+
+.tg-proxy__error {
+  margin: 8px 0 0;
+  color: var(--el-color-danger);
+  font-size: 13px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 900px) {
+  .tg-proxy__layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 680px) {
+  .tg-proxy__direct {
+    justify-content: space-between;
+  }
+  .tg-proxy__checks {
+    order: 1;
+    flex-basis: 100%;
+  }
+}
+
+@media (max-width: 600px) {
+  .tg-proxy__section {
+    padding: 16px;
+  }
+}
+</style>

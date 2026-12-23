@@ -4,6 +4,7 @@ use super::tg_groups;
 use super::tg_login;
 use crate::common::error::{Error, Result};
 use crate::model::prelude::*;
+use crate::model::tg::group_cache;
 use crate::model::tg::model::mtg_account::TgAccountModel;
 use serde::Deserialize;
 use validator::Validate;
@@ -112,18 +113,15 @@ async fn login_impl_attempt(
         Err(error) => return Err(error),
     };
     if authorized {
-        if !matches!(sess.phase, Phase::Authorized { .. }) {
+        if !matches!(sess.phase, Phase::Authorized(_)) {
             let me = sess
                 .client
                 .get_me()
                 .await
                 .map_err(|e| Error::Message(format!("读取 Telegram 账号资料失败: {e}")))?;
-            sess.set_phase(Phase::Authorized {
-                user_id: me.id().bare_id_unchecked(),
-                username: me.username().unwrap_or_default().into(),
-            });
+            sess.set_phase(Phase::Authorized(super::tg_groups::identity(&me)));
         }
-    } else if matches!(sess.phase, Phase::Authorized { .. }) {
+    } else if matches!(sess.phase, Phase::Authorized(_)) {
         sess.set_phase(Phase::Idle);
     }
     // Explicitly starting a new phone or QR flow must discard pending tokens from
@@ -133,7 +131,7 @@ async fn login_impl_attempt(
     if starts_new_flow {
         sess.reset_pending_auth();
     }
-    if !matches!(sess.phase, Phase::Authorized { .. }) {
+    if !matches!(sess.phase, Phase::Authorized(_)) {
         sess.touch();
         match arg.method.as_str() {
             "phone" => {
@@ -187,20 +185,13 @@ async fn login_impl_attempt(
             expires_in: Some(tg_login::remaining_seconds(*expires)),
             ..Default::default()
         }),
-        Phase::Authorized { user_id, username } => {
-            TgAccountModel::mark_login_success(arg.id, &sess.session_path).await?;
+        Phase::Authorized(identity) => {
+            TgAccountModel::save_identity(arg.id, identity, Some(&sess.session_path)).await?;
             Ok(TgLoginResult {
                 step: "success".into(),
-                message: format!(
-                    "登录成功，当前账号：{}",
-                    if username.is_empty() {
-                        user_id.to_string()
-                    } else {
-                        username.clone()
-                    }
-                ),
-                username: Some(username.clone()),
-                user_id: Some(*user_id),
+                message: format!("登录成功，当前账号：{}", identity.display_name),
+                username: Some(identity.username.clone()),
+                user_id: Some(identity.user_id),
                 ..Default::default()
             })
         }
@@ -208,7 +199,7 @@ async fn login_impl_attempt(
 }
 /// 列出已加入的群组与频道
 pub async fn groups(VQuery(arg): VQuery<super::tg_groups::GroupQuery>) -> impl IntoResponse {
-    let r = groups_impl(arg.id).await;
+    let r = groups_impl(arg.id, arg.refresh).await;
     ApiResponse::from_result(r)
 }
 
@@ -221,7 +212,9 @@ pub async fn profile(VQuery(arg): VQuery<super::tg_groups::GroupQuery>) -> impl 
         if !tg_groups::is_logged_in(&sess.client).await? {
             return Err(Error::Message("该账号尚未登录，请先完成登录".into()));
         }
-        tg_groups::profile(&sess.client).await
+        let (identity, profile) = tg_groups::profile(&sess.client).await?;
+        TgAccountModel::save_identity(arg.id, &identity, None).await?;
+        Ok::<_, Error>(profile)
     }
     .await;
     ApiResponse::from_result(result)
@@ -240,18 +233,22 @@ pub struct GroupAvatarQuery {
 /// 获取群组/频道头像（缺少头像时返回 null）。
 pub async fn group_avatar(VQuery(arg): VQuery<GroupAvatarQuery>) -> impl IntoResponse {
     let result = async {
+        let db = DB_WRITE().await;
+        TgAccountModel::ensure_logged_in_personal(arg.id).await?;
+        tg_groups::avatar_peer_id(arg.peer_id, &arg.chat_type)?;
+        let Some((photo_id, cached)) = group_cache::avatar(db, arg.id, arg.peer_id).await? else {
+            return Ok(None);
+        };
+        if cached.is_some() {
+            return Ok(cached);
+        }
         let cfg = TgAccountModel::get_login_config(arg.id).await?;
         let entry = login_pool::get_or_create(arg.id, cfg.api_id, &cfg.session_path).await?;
-        let mut sess = entry.lock().await;
-        sess.expire_pending();
-        if !tg_groups::is_logged_in(&sess.client).await? {
-            return Err(Error::Message("该账号尚未登录，请先完成登录".into()));
-        }
+        let sess = entry.lock().await;
         let peer = sess
             .group_peers
             .get(&(arg.peer_id, arg.chat_type.clone()))
-            .cloned()
-            .ok_or_else(|| Error::Message("群组列表已刷新，请重新加载头像".into()))?;
+            .cloned();
         let client = sess.client.clone();
         let avatar_gate = sess.avatar_gate.clone();
         drop(sess);
@@ -259,22 +256,70 @@ pub async fn group_avatar(VQuery(arg): VQuery<GroupAvatarQuery>) -> impl IntoRes
             .acquire_owned()
             .await
             .map_err(|_| Error::Message("头像下载队列已关闭，请刷新群组列表".into()))?;
-        tg_groups::group_avatar_from_peer(&client, &peer).await
+        // Another page may have saved the same image or synced a different
+        // photo while this request was waiting for the per-account gate.
+        match group_cache::avatar(db, arg.id, arg.peer_id).await? {
+            Some((current, cached)) if current == photo_id => {
+                if cached.is_some() {
+                    return Ok(cached);
+                }
+            }
+            _ => return Ok(None),
+        }
+        let avatar = match peer {
+            Some(peer) => tg_groups::group_avatar_from_peer(&client, &peer).await?,
+            None => tg_groups::group_avatar(&client, arg.peer_id, &arg.chat_type).await?,
+        };
+        if let Some(url) = &avatar {
+            if !group_cache::save_avatar(db, arg.id, arg.peer_id, photo_id, url).await? {
+                return Ok(None);
+            }
+        }
+        Ok::<_, Error>(avatar)
     }
     .await;
     ApiResponse::from_result(result)
 }
 
-async fn groups_impl(id: i64) -> Result<Vec<super::tg_groups::TgChatItem>> {
+async fn cached_groups(
+    db: &DatabaseConnection,
+    id: i64,
+) -> Result<Option<Vec<tg_groups::TgChatItem>>> {
+    Ok(group_cache::read(db, id)
+        .await?
+        .and_then(|s| serde_json::from_str(&s).ok()))
+}
+
+async fn groups_impl(id: i64, refresh: bool) -> Result<Vec<tg_groups::TgChatItem>> {
+    let db = DB_WRITE().await;
+    TgAccountModel::ensure_logged_in_personal(id).await?;
+    if !refresh {
+        if let Some(items) = cached_groups(db, id).await? {
+            return Ok(items);
+        }
+    }
     let cfg = TgAccountModel::get_login_config(id).await?;
     let entry = login_pool::get_or_create(id, cfg.api_id, &cfg.session_path).await?;
     let mut sess = entry.lock().await;
+    // A concurrent first open may have populated the cache while we waited.
+    if !refresh {
+        if let Some(items) = cached_groups(db, id).await? {
+            return Ok(items);
+        }
+    }
     sess.expire_pending();
 
     if !tg_groups::is_logged_in(&sess.client).await? {
         return Err(Error::Message("该账号尚未登录，请先完成登录".into()));
     }
     let (items, peers) = tg_groups::list_joined_with_peers(&sess.client).await?;
+    let snapshot =
+        serde_json::to_string(&items).map_err(|_| Error::Message("保存群组列表失败".into()))?;
+    let photos = items
+        .iter()
+        .filter_map(|item| Some((item.peer_id, item.photo_id?)))
+        .collect();
+    group_cache::replace(db, id, &snapshot, &photos).await?;
     sess.group_peers = peers;
     Ok(items)
 }

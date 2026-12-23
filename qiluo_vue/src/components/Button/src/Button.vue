@@ -90,16 +90,16 @@ const props = defineProps({
 const emits = defineEmits(['click'])
 
 const color = computed(() => {
-  const { type, link } = props
-  if (type === 'primary' && !link) {
+  const { type, link, text } = props
+  if (type === 'primary' && !link && !text) {
     return unref(getTheme).elColorPrimary
   }
   return ''
 })
 
 const style = computed(() => {
-  const { type, link } = props
-  if (type === 'primary' && !link) {
+  const { type, link, plain, text } = props
+  if (type === 'primary' && !link && !plain && !text) {
     return '--el-button-text-color: #fff; --el-button-hover-text-color: #fff'
   }
   return ''
@@ -108,7 +108,7 @@ const style = computed(() => {
 
 <template>
   <ElButton
-    :class="`${prefixCls} color-#fff`"
+    :class="prefixCls"
     v-bind="{ ...props }"
     :color="color"
     :style="style"

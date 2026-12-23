@@ -4,6 +4,7 @@ export enum TgProxyApi {
   Get = '/tg/proxy/get',
   Save = '/tg/proxy/save',
   Test = '/tg/proxy/test',
+  TestDirect = '/tg/proxy/test_direct',
   TestSaved = '/tg/proxy/test_saved'
 }
 
@@ -39,6 +40,21 @@ export interface ProxyTestResult {
   latency_ms: number
   message: string
   exit_ip?: string
+}
+
+export interface DirectCheck {
+  ok: boolean
+  latency_ms: number
+  message: string
+}
+
+export interface DirectResult {
+  account: DirectCheck
+  bot: DirectCheck
+}
+
+export const TestDirectTg = (): Promise<IResponse<DirectResult>> => {
+  return request.post({ url: TgProxyApi.TestDirect, timeout: 10000 })
 }
 
 export const GetTgProxy = (): Promise<IResponse<TgProxyConfig>> => {

@@ -37,6 +37,10 @@ const proxy = {
   last_check_ok: '0',
   last_latency: 0
 }
+const direct = {
+  account: { ok: true, latency_ms: 86, message: '可直连' },
+  bot: { ok: false, latency_ms: 5000, message: '连接超时' }
+}
 const appConfig = {
   id: '1',
   configured: true,
@@ -87,6 +91,7 @@ async function run(origin) {
         data = { list: [] }
       else if (p.endsWith('/avatar') || p.endsWith('/chat_avatar')) data = null
       else if (p.endsWith('/profile')) data = { avatar_data_url: null }
+      else if (p.endsWith('/proxy/test_direct')) data = direct
       else {
         report.unexpectedApi.push({ test: name, path: p })
         return route.fulfill({ status: 500, json: { message: 'Unexpected mock request' } })
@@ -189,6 +194,53 @@ async function run(origin) {
       assert.equal(await host.inputValue(), 'draft.example')
       assert.ok(!body || body === '{}')
       assert.equal(calls.filter((c) => c.path.endsWith('/proxy/test_saved')).length, 1)
+    })
+    await test('server direct check is independent of proxy drafts, can fail and retry', async ({
+      page,
+      open,
+      calls
+    }) => {
+      const requests = []
+      await page.setViewportSize({ width: 1088, height: 960 })
+      await open('proxy', async (url, request) => {
+        if (url.pathname.endsWith('/proxy/get')) return { data: proxy }
+        if (!url.pathname.endsWith('/proxy/test_direct')) return
+        requests.push([request.method(), request.postData(), url.search])
+        if (requests.length === 1) return { data: direct }
+        if (requests.length === 2)
+          return { delay: 400, status: 500, json: { message: '模拟检测中断' } }
+        return {
+          data: { account: { ok: false, latency_ms: 8, message: '直连失败' }, bot: direct.account }
+        }
+      })
+      const bar = page.locator('.tg-proxy__direct')
+      await bar.getByText('连接超时').waitFor()
+      assert.match(await bar.innerText(), /个人账号\s*可直连\s*86 ms\s*机器人\s*连接超时/)
+      assert.equal(requests.length, 1)
+      const host = page.getByPlaceholder('如 127.0.0.1 或 example.com')
+      await host.fill('draft.example')
+      const retry = bar.getByRole('button', { name: '重新检测' })
+      await retry.click()
+      await bar.getByText(/正在检测/).waitFor()
+      assert.equal(await host.isEnabled(), true)
+      await bar.getByText('检测未完成，请重试').waitFor()
+      await retry.click()
+      await bar.getByText('直连失败').waitFor()
+      assert.match(await bar.innerText(), /机器人\s*可直连\s*86 ms/)
+      assert.equal(await host.inputValue(), 'draft.example')
+      assert.equal(requests.length, 3)
+      for (const [method, body, query] of requests) {
+        assert.equal(method, 'POST')
+        assert.ok(!body || body === '{}')
+        assert.equal(query, '')
+      }
+      assert.equal(calls.filter((c) => c.path.endsWith('/proxy/get')).length, 1)
+      assert.equal(
+        calls.some((c) => c.path.endsWith('/proxy/save')),
+        false
+      )
+      await page.setViewportSize({ width: 375, height: 812 })
+      assert.ok(await bar.evaluate((el) => el.scrollWidth <= el.clientWidth))
     })
     await test('preview receipts and cancel resume', async ({ page, open, calls }) => {
       const task = {
@@ -309,6 +361,7 @@ async function run(origin) {
           : undefined
       )
       await page.getByRole('button', { name: '重新加载', exact: true }).waitFor()
+      await page.locator('.tg-proxy__direct').getByText('86 ms').waitFor()
       assert.equal(await page.getByRole('button', { name: '保存', exact: true }).isDisabled(), true)
       assert.equal(await page.getByPlaceholder('如 127.0.0.1 或 example.com').isDisabled(), true)
       assert.equal(
@@ -407,6 +460,41 @@ async function run(origin) {
       await page.getByRole('button', { name: '发送验证码', exact: true }).waitFor()
       assert.equal(await phone.isDisabled(), false)
     })
+    await test('500 groups load just the current window of photos', async ({ page, open }) => {
+      const photos = []
+      await page.setViewportSize({ width: 1088, height: 960 })
+      await open('groups', async (url) => {
+        if (url.pathname.endsWith('/login/groups')) {
+          return {
+            data: Array.from({ length: 500 }, (_, i) => ({
+              ...group(String(i + 1)),
+              photo_id: String(i + 1)
+            }))
+          }
+        }
+        if (url.pathname.endsWith('/groups/avatar')) {
+          photos.push(Number(url.searchParams.get('peer_id')))
+          return { data: 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==' }
+        }
+      })
+      await page.evaluate(() => window.auditOpen('A', '长列表'))
+      const list = page.locator('.tg-group-list')
+      await list.locator('img').nth(7).waitFor()
+      await page.waitForFunction(
+        () =>
+          document.querySelectorAll('.tg-group-list img').length ===
+          document.querySelectorAll('.tg-group-list .el-avatar').length
+      )
+      const first = photos.length
+      assert.ok(first <= 14 && photos.includes(1))
+      await list.evaluate((el) => {
+        el.scrollTop = el.scrollHeight
+      })
+      await list.getByText('群组500', { exact: true }).locator('..').locator('img').waitFor()
+      assert.ok(photos.includes(500) && photos.length - first <= 14)
+      assert.ok(photos.every((n) => n <= 14 || n > 486))
+      console.log('500 groups: first window ' + first + ', jump to end +' + (photos.length - first))
+    })
     await test('groups ignore old account response without clearing current loading', async ({
       page,
       open
@@ -430,6 +518,132 @@ async function run(origin) {
       await page.getByText('加载中...', { exact: true }).waitFor()
       assert.equal(await page.getByText('群组A', { exact: true }).count(), 0)
       await page.getByText('群组B', { exact: true }).waitFor()
+    })
+    await test('bot search reset and status check each refresh the list once', async ({
+      page,
+      open
+    }) => {
+      await page.setViewportSize({ width: 1088, height: 960 })
+      const searches = []
+      const checks = []
+      await open('botAccounts', async (url) => {
+        if (url.pathname.endsWith('/account/list')) {
+          searches.push(url.searchParams.get('name') || '')
+          return {
+            data: { list: [{ ...accounts[0], name: '上传助手', account_type: 'bot' }], total: 1 }
+          }
+        }
+        if (url.pathname.endsWith('/account/check')) {
+          checks.push(url.searchParams.get('id'))
+          return { data: { status: '0', message: '测试连接正常' } }
+        }
+      })
+      const row = page.getByRole('row').filter({ hasText: '上传助手' })
+      await row.waitFor()
+      const field = page.locator('form input').first()
+      const reset = page.getByRole('button', { name: '重置', exact: true })
+      const check = row.getByRole('button', { name: '检测', exact: true })
+      for (const btn of [reset, check]) {
+        assert.notEqual(await btn.evaluate((b) => getComputedStyle(b).color), 'rgb(255, 255, 255)')
+      }
+      const clickAndRefresh = async (btn) => {
+        const response = page.waitForResponse((res) =>
+          new URL(res.url()).pathname.endsWith('/account/list')
+        )
+        await btn.click()
+        await response
+      }
+      await field.fill('上传')
+      await clickAndRefresh(page.getByRole('button', { name: /搜索|查询/ }).first())
+      await clickAndRefresh(reset)
+      assert.equal(await field.inputValue(), '')
+      await clickAndRefresh(check)
+      assert.deepEqual(searches, ['', '上传', '', ''])
+      assert.deepEqual(checks, ['A'])
+    })
+    await test('bot form is compact, single column and responsive', async ({ page, open }) => {
+      await page.setViewportSize({ width: 1088, height: 960 })
+      await open('botAccounts', async (url) =>
+        url.pathname.endsWith('/account/list') ? { data: { list: [], total: 0 } } : undefined
+      )
+      await page.getByRole('button', { name: '新增机器人' }).click()
+      const dialog = page.getByRole('dialog').locator('.el-dialog')
+      await dialog.waitFor()
+      for (const width of [1088, 390]) {
+        await page.setViewportSize({ width, height: 840 })
+        await delay(350)
+        const box = await dialog.boundingBox()
+        assert.ok(box.width <= Math.min(481, width - 30) && box.height < 450, JSON.stringify(box))
+        const [name, token] = await dialog
+          .locator('input')
+          .evaluateAll((nodes) => nodes.map((n) => n.getBoundingClientRect().toJSON()))
+        assert.ok(
+          token.y > name.bottom && token.width > box.width * 0.42,
+          JSON.stringify({ name, token })
+        )
+      }
+      const cancel = dialog.getByRole('button', { name: '取消' })
+      assert.notEqual(await cancel.evaluate((b) => getComputedStyle(b).color), 'rgb(255, 255, 255)')
+      await cancel.click()
+      await dialog.waitFor({ state: 'hidden' })
+    })
+    await test('bot chats show photos, distinct labels and optional help', async ({
+      page,
+      open,
+      calls
+    }) => {
+      await page.setViewportSize({ width: 1088, height: 960 })
+      const chats = ['group', 'supergroup', 'channel', 'private'].map((chat_type, i) => ({
+        id: String(i),
+        chat_id: String(-1001 - i),
+        chat_type,
+        title: ['普通群', '测试频道 Chat', '新闻频道', '小林'][i],
+        last_sync_at: '2026-10-01',
+        is_admin: '1',
+        member_count: 20 + i,
+        admin_rights: 'invite_users'
+      }))
+      let synced = false
+      await open('bots', async (url) => {
+        if (url.pathname.endsWith('/bot_chat/list'))
+          return { data: { list: chats, total: chats.length } }
+        if (url.pathname.endsWith('/bot_chat/sync')) {
+          synced = true
+          return { data: '测试同步完成' }
+        }
+        if (
+          url.pathname.endsWith('/chat_avatar') &&
+          url.searchParams.get('chat_id') === (synced ? '-1001' : '-1002')
+        ) {
+          return { data: 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==' }
+        }
+      })
+      await page.evaluate(() => window.auditOpen('A', '机器人 A'))
+      const row = page.getByRole('row').filter({ hasText: '测试频道 Chat' })
+      await row.locator('.tg-bot-chats__avatar img').waitFor()
+      assert.ok(
+        await row.locator('img').evaluate(async (img) => {
+          await img.decode()
+          return img.naturalWidth
+        })
+      )
+      const colors = await page
+        .locator('tbody tr td:nth-child(3) .el-tag')
+        .evaluateAll((tags) => tags.map((tag) => getComputedStyle(tag).color))
+      assert.equal(new Set(colors).size, 4)
+      const help = page.getByText('已加入的群组或频道没有显示？')
+      assert.equal(await help.isVisible(), false)
+      await page.getByRole('button', { name: '查看会话同步说明' }).click()
+      await help.waitFor()
+      await page.getByRole('button', { name: '立即同步' }).click()
+      await page
+        .getByRole('row')
+        .filter({ hasText: '普通群' })
+        .locator('.tg-bot-chats__avatar img')
+        .waitFor()
+      await row.locator('img').waitFor({ state: 'hidden' })
+      assert.equal(calls.filter((c) => c.path.endsWith('/bot_chat/sync')).length, 1)
+      assert.equal(calls.filter((c) => c.path.endsWith('/bot_chat/list')).length, 2)
     })
     await test('bot chat list ignores previous bot response', async ({ page, open }) => {
       await open('bots', async (url) =>
@@ -462,6 +676,38 @@ async function run(origin) {
       await delay(800)
       assert.equal(await page.getByText('机器人会话A', { exact: true }).count(), 0)
       assert.equal(await page.getByText('机器人会话B', { exact: true }).count(), 1)
+    })
+    await test('account profile, cached groups and failed manual sync', async ({ page, open }) => {
+      const refreshes = []
+      await page.setViewportSize({ width: 1088, height: 960 })
+      await open('accounts', async (url) => {
+        if (url.pathname.endsWith('/account/list'))
+          return {
+            data: {
+              list: [{ ...accounts[0], name: '新TG账号 123', session_path: 'fixture' }],
+              total: 1
+            }
+          }
+        if (url.pathname.endsWith('/profile'))
+          return { data: { phone: '+12025550123', display_name: '小林' } }
+        if (url.pathname.endsWith('/login/groups')) {
+          refreshes.push(url.searchParams.get('refresh'))
+          return refreshes.length === 1
+            ? { data: [group('A')] }
+            : { status: 500, json: { message: '模拟同步失败' } }
+        }
+      })
+      const row = page.getByRole('row').filter({ hasText: '小林' })
+      await row.getByText('+12025550123').waitFor()
+      assert.equal(await row.getByRole('button', { name: '编辑' }).count(), 0)
+      const groups = row.getByRole('button', { name: '查看群组' })
+      assert.notEqual(await groups.evaluate((b) => getComputedStyle(b).color), 'rgb(255, 255, 255)')
+      await groups.click()
+      await page.getByText('群组A', { exact: true }).waitFor()
+      await page.getByRole('button', { name: '重新同步' }).click()
+      await page.getByText(/仍显示上次的列表/).waitFor()
+      assert.deepEqual(refreshes, [null, 'true'])
+      assert.equal(await page.getByText('群组A', { exact: true }).isVisible(), true)
     })
     await test('account delete failure displays error and keeps row', async ({ page, open }) => {
       await open('accounts', async (url) =>

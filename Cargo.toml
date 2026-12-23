@@ -5,6 +5,7 @@ edition = "2021"
 
 [dependencies]
 grammers-client = "0.12"
+grammers-mtproto = "0.12"
 grammers-session = { version = "0.12", features = ["serde"] }
 grammers-mtsender = { version = "0.12", features = ["proxy"] }
 grammers-tl-types = "0.12"

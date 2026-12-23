@@ -22,7 +22,7 @@ const requestError = ref('')
 const qrUrl = ref('')
 const qrToken = ref('')
 const passwordHint = ref('')
-const emit = defineEmits<{ success: [] }>()
+const emit = defineEmits<{ success: [id: string] }>()
 
 /** 手机号登录 */
 const phone = ref('')
@@ -113,7 +113,7 @@ const login = async (params: Omit<TgLoginParams, 'id'>) => {
       password.value = ''
       smsCode.value = ''
       ElMessage.success(data.message)
-      emit('success')
+      emit('success', accountId.value)
     }
   } catch (e: any) {
     if (current !== generation) return

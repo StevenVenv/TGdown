@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, onMounted, onBeforeUnmount } from 'vue'
 import { GetTgAppConfig, SaveTgAppConfig } from '@/api/tgappconfig'
-import { ContentWrap } from '@/components/ContentWrap'
+import TgPage from '@/views/Tg/components/TgPage.vue'
 import { BaseButton } from '@/components/Button'
-import { ElAlert, ElMessage, ElForm, ElFormItem, ElInput, ElInputNumber } from 'element-plus'
+import { ElAlert, ElMessage, ElForm, ElFormItem, ElInput, ElInputNumber, ElTag } from 'element-plus'
 
 const loading = ref(false)
 const saving = ref(false)
@@ -94,7 +94,14 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <ContentWrap>
+  <TgPage
+    title="应用设置"
+    description="管理 TG 账号登录使用的 Telegram 应用凭据。"
+    icon="vi-ep:setting"
+  >
+    <template #actions>
+      <BaseButton :disabled="busy" @click="handleReset">重新加载</BaseButton>
+    </template>
     <ElAlert
       type="info"
       show-icon
@@ -104,7 +111,7 @@ onBeforeUnmount(() => {
     />
 
     <ElAlert
-      v-if="usingFallback"
+      v-if="!loading && !loadError && usingFallback"
       type="warning"
       show-icon
       :closable="false"
@@ -121,49 +128,212 @@ onBeforeUnmount(() => {
       :title="loadError"
     />
 
-    <ElForm
-      :model="form"
-      :disabled="busy"
-      label-width="100px"
-      style="max-width: 560px"
-      v-loading="loading"
-    >
-      <ElFormItem label="API ID">
-        <ElInputNumber
-          v-model="form.app_id"
-          :min="1"
-          :max="2147483647"
-          :precision="0"
-          controls-position="right"
-          style="width: 100%"
-        />
-      </ElFormItem>
-
-      <ElFormItem label="API Hash">
-        <ElInput
-          v-model="form.app_hash"
-          type="password"
-          show-password
-          :placeholder="
-            savedHashMask ? `已保存：${savedHashMask}，留空表示保持不变` : '请输入 32 位 API Hash'
-          "
-        />
-      </ElFormItem>
-
-      <ElFormItem label="备注">
-        <ElInput v-model="form.remark" type="textarea" :rows="2" placeholder="选填" />
-      </ElFormItem>
-
-      <ElFormItem>
-        <BaseButton
-          type="primary"
-          :loading="saving"
-          :disabled="loading || !!loadError"
-          @click="handleSave"
-          >保存</BaseButton
+    <div class="tg-app-config__layout">
+      <section class="tg-app-config__section" aria-labelledby="tg-app-config-credentials">
+        <h2 id="tg-app-config-credentials" class="tg-app-config__heading">应用凭据</h2>
+        <p class="tg-app-config__description"
+          >填写你在 my.telegram.org 申请的 API ID 与 API Hash。</p
         >
-        <BaseButton class="ml-8px" :disabled="busy" @click="handleReset">重置</BaseButton>
-      </ElFormItem>
-    </ElForm>
-  </ContentWrap>
+        <ElForm
+          :model="form"
+          :disabled="busy || !!loadError"
+          label-position="top"
+          class="tg-app-config__form"
+          v-loading="loading"
+        >
+          <ElFormItem label="API ID">
+            <ElInputNumber
+              v-model="form.app_id"
+              :min="1"
+              :max="2147483647"
+              :precision="0"
+              controls-position="right"
+              style="width: 100%"
+            />
+          </ElFormItem>
+
+          <ElFormItem label="API Hash">
+            <ElInput
+              v-model="form.app_hash"
+              type="password"
+              show-password
+              :placeholder="
+                savedHashMask
+                  ? `已保存：${savedHashMask}，留空表示保持不变`
+                  : '请输入 32 位 API Hash'
+              "
+            />
+            <p class="tg-app-config__field-help">{{
+              configured
+                ? '留空会保留已保存的 API Hash。'
+                : '首次配置需要填写 32 位十六进制 API Hash。'
+            }}</p>
+          </ElFormItem>
+
+          <ElFormItem label="备注">
+            <ElInput v-model="form.remark" type="textarea" :rows="2" placeholder="选填" />
+          </ElFormItem>
+
+          <ElFormItem class="tg-app-config__actions">
+            <BaseButton
+              type="primary"
+              :loading="saving"
+              :disabled="loading || !!loadError"
+              @click="handleSave"
+              >保存</BaseButton
+            >
+            <BaseButton class="ml-8px" :disabled="busy" @click="handleReset">重置</BaseButton>
+          </ElFormItem>
+        </ElForm>
+      </section>
+
+      <aside
+        class="tg-app-config__section tg-app-config__status"
+        aria-labelledby="tg-app-config-status"
+        aria-live="polite"
+      >
+        <h2 id="tg-app-config-status" class="tg-app-config__heading">当前生效配置</h2>
+        <p v-if="loading" class="tg-app-config__description">正在读取应用配置…</p>
+        <p v-else-if="loadError" class="tg-app-config__description"
+          >配置读取失败，请点击「重新加载」。</p
+        >
+        <template v-else>
+          <ElTag :type="usingFallback ? 'warning' : 'success'" effect="light">{{
+            usingFallback ? '使用内置默认值' : '已配置自定义凭据'
+          }}</ElTag>
+          <dl class="tg-app-config__details">
+            <div
+              ><dt>API ID</dt><dd>{{ effectiveAppId }}</dd></div
+            >
+            <div
+              ><dt>API Hash</dt><dd class="tg-app-config__hash">{{ savedHashMask || '—' }}</dd></div
+            >
+          </dl>
+          <p class="tg-app-config__description"
+            >此处展示服务端已保存并生效的值。编辑表单后，点击「保存」才会更新配置。</p
+          >
+        </template>
+        <div class="tg-app-config__note">
+          <h3>填写提示</h3>
+          <p>API Hash 以掩码展示。点击「重置」会重新读取服务端配置，并清空尚未保存的输入。</p>
+        </div>
+      </aside>
+    </div>
+  </TgPage>
 </template>
+
+<style scoped lang="less">
+.tg-app-config__layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(260px, 1fr);
+  align-items: start;
+  gap: 20px;
+}
+
+.tg-app-config__section {
+  min-width: 0;
+  padding: 24px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 12px;
+}
+
+.tg-app-config__heading {
+  margin: 0 0 8px;
+  color: var(--el-text-color-primary);
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.tg-app-config__description {
+  margin: 0 0 20px;
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.tg-app-config__form {
+  max-width: 640px;
+}
+
+.tg-app-config__field-help {
+  margin: 6px 0 0;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.tg-app-config__actions {
+  margin-bottom: 0;
+
+  :deep(.el-form-item__content) {
+    gap: 10px;
+  }
+
+  :deep(.el-button + .el-button) {
+    margin-left: 0;
+  }
+}
+
+.tg-app-config__status {
+  background: var(--el-fill-color-lighter);
+}
+
+.tg-app-config__details {
+  margin: 20px 0;
+  font-size: 13px;
+
+  > div {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 12px 0;
+    border-bottom: 1px solid var(--el-border-color-lighter);
+  }
+
+  dt {
+    min-width: 64px;
+    color: var(--el-text-color-secondary);
+  }
+
+  dd {
+    min-width: 0;
+    margin: 0;
+    color: var(--el-text-color-primary);
+    overflow-wrap: anywhere;
+  }
+}
+
+.tg-app-config__hash {
+  font-family: monospace;
+}
+
+.tg-app-config__note {
+  padding-top: 16px;
+  border-top: 1px solid var(--el-border-color-lighter);
+
+  h3 {
+    margin: 0 0 8px;
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  p {
+    margin: 0;
+    color: var(--el-text-color-secondary);
+    font-size: 13px;
+    line-height: 1.7;
+  }
+}
+
+@media (max-width: 900px) {
+  .tg-app-config__layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 600px) {
+  .tg-app-config__section {
+    padding: 16px;
+  }
+}
+</style>

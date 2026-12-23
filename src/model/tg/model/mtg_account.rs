@@ -2,7 +2,16 @@ use crate::common::error::{Error, Result};
 use crate::model::prelude::*;
 pub use crate::model::tg::args::atg_account::*;
 pub use crate::model::tg::entity::tg_account::{self, ActiveModel, Model as TgAccountModel};
+use crate::model::tg::{entity::tg_account_profile as profile, group_cache};
 use chrono::Local;
+
+#[derive(Clone)]
+pub struct TelegramIdentity {
+    pub user_id: i64,
+    pub username: String,
+    pub display_name: String,
+    pub phone: Option<String>,
+}
 
 /// 对凭据做掩码处理，避免明文回显到前端
 fn mask(secret: &str) -> String {
@@ -53,10 +62,16 @@ impl TgAccountModel {
 
     /// 分页查询账号列表
     pub async fn list(arg: PageParams, search: TgAccountSearch) -> Result<ListData<TgAccountResp>> {
-        let (page_num, page_per_size) = super::pagination(&arg)?;
-        let db = DB_WRITE().await;
+        Self::list_on(DB_WRITE().await, arg, search).await
+    }
 
-        let mut rmodel = tg_account::Entity::find();
+    async fn list_on(
+        db: &DatabaseConnection,
+        arg: PageParams,
+        search: TgAccountSearch,
+    ) -> Result<ListData<TgAccountResp>> {
+        let (page_num, page_per_size) = super::pagination(&arg)?;
+        let mut rmodel = tg_account::Entity::find().find_also_related(profile::Entity);
         if let Some(t) = search.account_type {
             if !t.trim().is_empty() {
                 rmodel = rmodel.filter(tg_account::Column::AccountType.eq(t));
@@ -64,7 +79,11 @@ impl TgAccountModel {
         }
         if let Some(name) = search.name {
             if !name.trim().is_empty() {
-                rmodel = rmodel.filter(tg_account::Column::Name.contains(name));
+                rmodel = rmodel.filter(
+                    Condition::any()
+                        .add(tg_account::Column::Name.contains(name.trim()))
+                        .add(profile::Column::DisplayName.contains(name.trim())),
+                );
             }
         }
         if let Some(status) = search.status {
@@ -82,7 +101,8 @@ impl TgAccountModel {
             .fetch_page(page_num - 1)
             .await?
             .into_iter()
-            .map(|m| TgAccountResp {
+            .map(|(m, profile)| TgAccountResp {
+                display_name: profile.map(|p| p.display_name),
                 id: m.id,
                 account_type: m.account_type,
                 name: m.name,
@@ -187,6 +207,8 @@ impl TgAccountModel {
     async fn delete_on(db: &DatabaseConnection, id: i64) -> Result<String> {
         use crate::model::tg::entity::tg_bot_chat;
         let tx = db.begin().await?;
+        group_cache::clear(&tx, id).await?;
+        profile::Entity::delete_by_id(id).exec(&tx).await?;
         tg_bot_chat::Entity::delete_many()
             .filter(tg_bot_chat::Column::BotId.eq(id))
             .exec(&tx)
@@ -332,28 +354,72 @@ impl TgAccountModel {
         Ok(())
     }
 
-    /// 登录成功后记录会话路径与时间
-    pub async fn mark_login_success(id: i64, session_path: &str) -> Result<String> {
-        Self::mark_login_on(DB_WRITE().await, id, session_path).await
+    /// A profile refresh must not change the login timestamp or the local alias.
+    pub async fn save_identity(
+        id: i64,
+        identity: &TelegramIdentity,
+        login_path: Option<&str>,
+    ) -> Result<()> {
+        Self::save_identity_on(DB_WRITE().await, id, identity, login_path).await
     }
 
-    async fn mark_login_on(db: &DatabaseConnection, id: i64, session_path: &str) -> Result<String> {
-        match tg_account::Entity::find_by_id(id)
+    async fn save_identity_on(
+        db: &DatabaseConnection,
+        id: i64,
+        identity: &TelegramIdentity,
+        login_path: Option<&str>,
+    ) -> Result<()> {
+        let tx = db.begin().await?;
+        let account = tg_account::Entity::find_by_id(id)
             .filter(tg_account::Column::AccountType.eq("tg"))
             .filter(tg_account::Column::Status.eq("0"))
-            .one(db)
+            .one(&tx)
             .await?
-        {
-            Some(m) => {
-                let mut am: tg_account::ActiveModel = m.into();
-                am.session_path = Set(session_path.to_string());
-                am.last_login_at = Set(Some(Local::now().naive_local()));
-                am.updated_at = Set(Some(Local::now().naive_local()));
-                am.update(db).await?;
-                Ok("Success".to_string())
-            }
-            None => Err("Record not found".into()),
+            .ok_or_else(|| Error::not_found("个人账号不存在或已停用"))?;
+        let current = profile::Entity::find_by_id(id).one(&tx).await?;
+        let switched = current
+            .as_ref()
+            .is_some_and(|p| p.user_id != identity.user_id);
+        if switched || (current.is_none() && login_path.is_some()) {
+            group_cache::clear(&tx, id).await?;
         }
+        let next = profile::Model {
+            account_id: id,
+            user_id: identity.user_id,
+            display_name: identity.display_name.clone(),
+        };
+        if current.as_ref() != Some(&next) {
+            let am = profile::ActiveModel {
+                account_id: Set(id),
+                user_id: Set(next.user_id),
+                display_name: Set(next.display_name),
+            };
+            if current.is_some() {
+                am.update(&tx).await?;
+            } else {
+                am.insert(&tx).await?;
+            }
+        }
+        let phone = identity
+            .phone
+            .as_deref()
+            .unwrap_or(if switched { "" } else { &account.phone });
+        if login_path.is_some() || phone != account.phone {
+            let now = Local::now().naive_local();
+            let mut am = tg_account::ActiveModel {
+                id: Set(id),
+                phone: Set(phone.to_owned()),
+                updated_at: Set(Some(now)),
+                ..Default::default()
+            };
+            if let Some(path) = login_path {
+                am.session_path = Set(path.to_owned());
+                am.last_login_at = Set(Some(now));
+            }
+            am.update(&tx).await?;
+        }
+        tx.commit().await?;
+        Ok(())
     }
 }
 
@@ -369,6 +435,128 @@ mod sqlite_tests {
     use super::*;
     use crate::model::tg::entity::tg_bot_chat;
 
+    async fn accounts() -> DatabaseConnection {
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        crate::model::tg::schema::ensure_schema_on(&db)
+            .await
+            .unwrap();
+        db.execute_unprepared("INSERT INTO tg_account (id,account_type,name,api_id,api_hash,bot_token,phone,session_path,login_type,app_id,app_hash,status,remark) VALUES (1,'tg','local a',0,'','','','one','',0,'','0','私人备注'), (2,'tg','local b',0,'','','','two','',0,'','0','备注')").await.unwrap();
+        db
+    }
+
+    #[tokio::test]
+    async fn group_cache_isolates_accounts_and_rejects_stale_photos() {
+        use std::collections::HashMap;
+        let db = accounts().await;
+        assert_eq!(group_cache::read(&db, 1).await.unwrap(), None);
+        group_cache::replace(&db, 1, "[]", &HashMap::new())
+            .await
+            .unwrap();
+        assert_eq!(
+            group_cache::read(&db, 1).await.unwrap().as_deref(),
+            Some("[]")
+        );
+        assert_eq!(group_cache::read(&db, 2).await.unwrap(), None);
+        let peer = -1000000000042;
+        let photo = i64::MAX;
+        let photos = HashMap::from([(peer, photo)]);
+        for id in [1, 2] {
+            group_cache::replace(&db, id, "[{}]", &photos)
+                .await
+                .unwrap();
+        }
+        assert!(group_cache::save_avatar(&db, 1, peer, photo, "photo a")
+            .await
+            .unwrap());
+        group_cache::replace(&db, 1, "[{}]", &photos).await.unwrap();
+        assert_eq!(
+            group_cache::avatar(&db, 1, peer).await.unwrap(),
+            Some((photo, Some("photo a".into())))
+        );
+        assert_eq!(
+            group_cache::avatar(&db, 2, peer).await.unwrap(),
+            Some((photo, None))
+        );
+        group_cache::replace(&db, 1, "[{}]", &HashMap::from([(peer, 21)]))
+            .await
+            .unwrap();
+        assert!(!group_cache::save_avatar(&db, 1, peer, photo, "late")
+            .await
+            .unwrap());
+        assert_eq!(
+            group_cache::avatar(&db, 1, peer).await.unwrap(),
+            Some((21, None))
+        );
+        TgAccountModel::delete_on(&db, 1).await.unwrap();
+        assert_eq!(group_cache::read(&db, 1).await.unwrap(), None);
+        assert_eq!(group_cache::avatar(&db, 1, peer).await.unwrap(), None);
+        assert!(group_cache::replace(&db, 1, "[]", &HashMap::new())
+            .await
+            .is_err());
+        assert!(group_cache::read(&db, 2).await.unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn profile_search_keeps_alias_notes_and_groups_until_identity_changes() {
+        let db = accounts().await;
+        let mut me = TelegramIdentity {
+            user_id: 42,
+            username: String::new(),
+            display_name: "相同昵称".into(),
+            phone: Some("+12025550123".into()),
+        };
+        for id in [1, 2] {
+            me.user_id = id + 40;
+            TgAccountModel::save_identity_on(&db, id, &me, None)
+                .await
+                .unwrap();
+        }
+        let search = |name: &str| TgAccountSearch {
+            name: Some(name.into()),
+            account_type: Some("tg".into()),
+            status: None,
+        };
+        let both = TgAccountModel::list_on(&db, PageParams::default(), search("相同昵称"))
+            .await
+            .unwrap();
+        assert_eq!(both.total, 2);
+        group_cache::replace(&db, 2, "[]", &Default::default())
+            .await
+            .unwrap();
+        me.display_name = "改名".into();
+        me.phone = None;
+        TgAccountModel::save_identity_on(&db, 2, &me, None)
+            .await
+            .unwrap();
+        let result = TgAccountModel::list_on(&db, PageParams::default(), search("local b"))
+            .await
+            .unwrap();
+        assert_eq!(result.total, 1);
+        let row = &result.list[0];
+        assert_eq!(row.display_name.as_deref(), Some("改名"));
+        assert_eq!(row.remark.as_deref(), Some("备注"));
+        assert_eq!(row.phone, "+12025550123");
+        assert!(row.last_login_at.is_none());
+        assert_eq!(
+            group_cache::read(&db, 2).await.unwrap().as_deref(),
+            Some("[]")
+        );
+        me.user_id = 99;
+        TgAccountModel::save_identity_on(&db, 2, &me, Some("two"))
+            .await
+            .unwrap();
+        assert_eq!(group_cache::read(&db, 2).await.unwrap(), None);
+        assert!(tg_account::Entity::find_by_id(2)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap()
+            .phone
+            .is_empty());
+        TgAccountModel::delete_on(&db, 2).await.unwrap();
+        assert_eq!(profile::Entity::find().count(&db).await.unwrap(), 1);
+    }
+
     #[tokio::test]
     async fn account_checks_preserve_notes_and_delete_only_related_chats() {
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
@@ -379,7 +567,13 @@ mod sqlite_tests {
         db.execute_unprepared("INSERT INTO tg_bot_chat (id,bot_id,chat_id,chat_type,title,username,is_admin,admin_rights,member_count) VALUES (10,1,-5,'group','a','','0','',0),(20,3,-5,'group','b','','0','',0)").await.unwrap();
         TgAccountModel::update_status_on(&db, 1, "2").await.unwrap();
         assert!(TgAccountModel::update_status_on(&db, 2, "1").await.is_err());
-        TgAccountModel::mark_login_on(&db, 2, "fixture")
+        let identity = TelegramIdentity {
+            user_id: 42,
+            username: String::new(),
+            display_name: "测试用户".into(),
+            phone: Some("+12025550123".into()),
+        };
+        TgAccountModel::save_identity_on(&db, 2, &identity, Some("fixture"))
             .await
             .unwrap();
         let bot = tg_account::Entity::find_by_id(1_i64)

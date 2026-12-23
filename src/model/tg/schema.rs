@@ -35,6 +35,22 @@ pub(crate) async fn ensure_schema_on(db: &DatabaseConnection) -> Result<()> {
             created_at TIMESTAMP NULL, \
             updated_at TIMESTAMP NULL\
         )",
+        "CREATE TABLE IF NOT EXISTS tg_account_profile (\
+            account_id BIGINT NOT NULL PRIMARY KEY, \
+            user_id BIGINT NOT NULL, \
+            display_name VARCHAR(255) NOT NULL\
+        )",
+        "CREATE TABLE IF NOT EXISTS tg_group_cache (\
+            account_id BIGINT NOT NULL PRIMARY KEY, \
+            snapshot MEDIUMTEXT NOT NULL\
+        )",
+        "CREATE TABLE IF NOT EXISTS tg_group_avatar (\
+            account_id BIGINT NOT NULL, \
+            peer_id BIGINT NOT NULL, \
+            photo_id BIGINT NOT NULL, \
+            data_url MEDIUMTEXT, \
+            PRIMARY KEY (account_id, peer_id)\
+        )",
         "CREATE TABLE IF NOT EXISTS tg_app_config (\
             id BIGINT NOT NULL PRIMARY KEY, \
             app_id INTEGER NOT NULL, \

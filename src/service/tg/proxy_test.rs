@@ -1,6 +1,101 @@
 use crate::common::error::{Error, Result};
 use crate::model::tg::args::atg_proxy::TgProxyTest;
-use std::time::Instant;
+use std::{
+    future::Future,
+    time::{Duration, Instant},
+};
+use tokio::sync::Mutex;
+
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct DirectResult {
+    account: DirectCheck,
+    bot: DirectCheck,
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+struct DirectCheck {
+    ok: bool,
+    latency_ms: u64,
+    message: &'static str,
+}
+
+async fn measure(probe: impl Future<Output = bool>) -> DirectCheck {
+    let start = Instant::now();
+    let (ok, message) = match tokio::time::timeout(Duration::from_secs(5), probe).await {
+        Ok(true) => (true, "可直连"),
+        Ok(false) => (false, "直连失败"),
+        Err(_) => (false, "连接超时"),
+    };
+    DirectCheck {
+        ok,
+        message,
+        latency_ms: start.elapsed().as_millis() as u64,
+    }
+}
+
+/// Ask the same default DC as a fresh login for its initial MTProto response.
+/// Stop before authorization. A TCP connection alone does not prove MTProto is reachable.
+async fn account_direct() -> bool {
+    use grammers_mtproto::{mtp, transport};
+    use grammers_mtsender::{Sender, ServerAddr};
+    let defaults = grammers_session::SessionData::default();
+    let Some(dc) = defaults.dc_options.get(&defaults.home_dc) else {
+        return false;
+    };
+    let addr = ServerAddr::Tcp {
+        address: dc.ipv4.into(),
+    };
+    let Ok(mut sender) = Sender::connect(transport::Full::new(), mtp::Plain::new(), addr).await
+    else {
+        return false;
+    };
+    let Ok((request, _)) = grammers_mtproto::authentication::step1() else {
+        return false;
+    };
+    matches!(sender.invoke(&request).await, Ok(grammers_tl_types::enums::ResPq::Pq(response)) if response.nonce == request.nonce)
+}
+
+async fn bot_direct() -> bool {
+    // The public Bot API root normally redirects to the documentation.
+    let Ok(client) = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+    else {
+        return false;
+    };
+    client
+        .get("https://api.telegram.org/")
+        .send()
+        .await
+        .is_ok_and(|response| response.status().is_success() || response.status().is_redirection())
+}
+
+type DirectCache = Mutex<Option<(Instant, DirectResult)>>;
+
+/// Concurrent tabs share one probe. A later manual check always gets a fresh result.
+async fn check_direct_once(
+    cache: &DirectCache,
+    account: impl Future<Output = bool>,
+    bot: impl Future<Output = bool>,
+) -> DirectResult {
+    let requested = Instant::now();
+    let mut last = cache.lock().await;
+    if let Some((completed, result)) = last.as_ref() {
+        if *completed >= requested {
+            return result.clone();
+        }
+    }
+    let (account, bot) = tokio::join!(measure(account), measure(bot));
+    let result = DirectResult { account, bot };
+    *last = Some((Instant::now(), result.clone()));
+    result
+}
+
+pub async fn test_direct() -> DirectResult {
+    static LAST: DirectCache = Mutex::const_new(None);
+    check_direct_once(&LAST, account_direct(), bot_direct()).await
+}
 
 /// 连通性测试结果
 #[derive(Debug, serde::Serialize)]
@@ -94,7 +189,40 @@ fn build_client(proxy_url: &str) -> Result<reqwest::Client> {
 
 #[cfg(test)]
 mod tests {
-    use super::build_proxy_url;
+    use super::{build_proxy_url, check_direct_once, measure, DirectCache};
+
+    #[tokio::test]
+    async fn direct_checks_share_inflight_work_but_a_retry_uses_new_results() {
+        let cache = DirectCache::new(None);
+        let account = async {
+            tokio::task::yield_now().await;
+            true
+        };
+        let (first, other_tab) = tokio::join!(biased;
+            check_direct_once(&cache, account, async { false }),
+            check_direct_once(&cache, async { panic!("duplicate account check") }, async { panic!("duplicate bot check") })
+        );
+        assert!(first.account.ok && !first.bot.ok);
+        assert_eq!(other_tab.account.message, "可直连");
+        assert_eq!(other_tab.bot.message, "直连失败");
+        let retry = check_direct_once(&cache, async { false }, async { true }).await;
+        assert!(!retry.account.ok && retry.bot.ok);
+    }
+
+    #[tokio::test]
+    async fn direct_check_reports_timeout_for_a_stalled_peer() {
+        let result = measure(std::future::pending()).await;
+        assert!(!result.ok);
+        assert_eq!(result.message, "连接超时");
+    }
+
+    /// Optional server diagnostic. No account, token or proxy settings are used.
+    #[tokio::test]
+    #[ignore = "requires direct access to Telegram"]
+    async fn probe_telegram_direct() {
+        let result = super::test_direct().await;
+        println!("direct={}", serde_json::to_string(&result).unwrap());
+    }
 
     #[test]
     fn encodes_proxy_credentials_and_preserves_host() {

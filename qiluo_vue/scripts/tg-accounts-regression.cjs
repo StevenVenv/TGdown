@@ -126,7 +126,7 @@ async function test(name, run) {
   console.log('PASS ' + name)
 }
 ;(async () => {
-  for (const page of ['TgUser/TgUser.vue', 'TgBot/TgBot.vue', 'Account/Account.vue']) {
+  for (const page of ['TgBot/TgBot.vue', 'Account/Account.vue']) {
     await test(page + ' prevents duplicate save and reports mutation failure', async () => {
       const validation = deferred()
       let submits = 0,
@@ -183,6 +183,8 @@ async function test(name, run) {
       assert.equal(mutations, 0)
       harness.destroy()
     })
+  }
+  for (const page of ['TgUser/TgUser.vue', 'TgBot/TgBot.vue', 'Account/Account.vue']) {
     await test(page + ' deletion failure stays distinct from cancellation', async () => {
       const confirmation = deferred()
       let confirms = 0,
@@ -303,7 +305,7 @@ async function test(name, run) {
     assert.equal(deletions, 0)
     h.destroy()
   })
-  await test('BotChats stops queued avatar requests when closed and retries unsent rows', async () => {
+  await test('BotChats stops queued avatar requests when closed and retries interrupted rows', async () => {
     const requests = []
     const rows = Array.from({ length: 8 }, (_, i) => ({ id: String(i), chat_id: String(-100 - i) }))
     const h = mount(
@@ -331,11 +333,39 @@ async function test(name, run) {
     await flush()
     assert.equal(requests.length, 6)
     assert(
-      requests.slice(3).every((r) => !requests.slice(0, 3).some((old) => old.chat_id === r.chat_id))
+      requests.slice(3).every((r) => requests.slice(0, 3).some((old) => old.chat_id === r.chat_id))
     )
     h.destroy()
     for (const r of requests) r.resolve({ data: null })
     await flush()
+  })
+  await test('BotChats retries failed photos but keeps a confirmed empty photo until sync', async () => {
+    const requests = []
+    const h = mount(
+      'TgBot/components/BotChats.vue',
+      {
+        GetTgBotChatList: async () => ({
+          data: { list: [{ chat_id: '-1' }, { chat_id: '-2' }], total: 2 }
+        }),
+        GetTgBotChatAvatar: async ({ chat_id }) => {
+          requests.push(chat_id)
+          if (requests.length === 1) throw new Error('offline')
+          return { data: requests.length === 2 ? null : 'photo' + chat_id }
+        }
+      },
+      ['open', 'visible', 'dataList', 'handleSync']
+    )
+    h.state.open('a', 'A')
+    await flush()
+    h.state.visible.value = false
+    h.state.open('a', 'A')
+    await flush()
+    assert.deepEqual(requests, ['-1', '-2', '-1'])
+    assert.equal(h.state.dataList.value[0].avatar_data_url, 'photo-1')
+    await h.state.handleSync()
+    await flush()
+    assert.equal(h.state.dataList.value[1].avatar_data_url, 'photo-2')
+    h.destroy()
   })
   await test('BotChats drops pending list after unmount', async () => {
     const pending = deferred()
@@ -349,11 +379,7 @@ async function test(name, run) {
     await flush()
     assert.equal(h.state.dataList.value.length, 0)
   })
-  for (const form of [
-    'TgUser/components/Write.vue',
-    'TgBot/components/Write.vue',
-    'Account/components/Write.vue'
-  ]) {
+  for (const form of ['TgBot/components/Write.vue', 'Account/components/Write.vue']) {
     await test(form + ' omits unchanged credentials and response-only fields', async () => {
       const values = {}
       const row = {
@@ -369,6 +395,7 @@ async function test(name, run) {
         form,
         {
           defineProps: () => vue.reactive({ currentRow: row, actionType: 'edit' }),
+          useMediaQuery: () => vue.ref(false),
           useValidator: () => ({ required: () => ({ required: true }) }),
           useForm: () => ({
             formRegister: () => {},

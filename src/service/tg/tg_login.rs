@@ -61,10 +61,7 @@ impl LoginSession {
                 ));
             }
             Ok(result) => match result {
-                Ok(user) => self.set_phase(Phase::Authorized {
-                    user_id: user.id().bare_id_unchecked(),
-                    username: user.username().unwrap_or_default().into(),
-                }),
+                Ok(user) => self.set_phase(Phase::Authorized(super::tg_groups::identity(&user))),
                 Err(SignInError::PasswordRequired(token)) => self.set_phase(Phase::Password(token)),
                 Err(SignInError::InvalidCode) => {
                     self.reset_pending_auth();
@@ -98,8 +95,8 @@ impl LoginSession {
         .await;
         match result {
             Err(_) => {
-                if let Some((user_id, username)) = authorized_user(&self.client).await {
-                    self.set_phase(Phase::Authorized { user_id, username });
+                if let Some(identity) = authorized_user(&self.client).await {
+                    self.set_phase(Phase::Authorized(identity));
                     return Ok(());
                 }
                 if let Ok(token) = password_token(&self.client).await {
@@ -111,17 +108,14 @@ impl LoginSession {
                 self.reset_pending_auth();
                 return Err(Error::Message("两步验证请求超时，请重新获取验证码".into()));
             }
-            Ok(Ok(user)) => self.set_phase(Phase::Authorized {
-                user_id: user.id().bare_id_unchecked(),
-                username: user.username().unwrap_or_default().into(),
-            }),
+            Ok(Ok(user)) => self.set_phase(Phase::Authorized(super::tg_groups::identity(&user))),
             Ok(Err(SignInError::InvalidPassword(retry))) => {
                 self.set_phase(Phase::Password(retry));
                 return Err(Error::Message("两步验证密码错误，请重新输入".into()));
             }
             Ok(Err(error)) if is_transient_login_error(&error.to_string()) => {
-                if let Some((user_id, username)) = authorized_user(&self.client).await {
-                    self.set_phase(Phase::Authorized { user_id, username });
+                if let Some(identity) = authorized_user(&self.client).await {
+                    self.set_phase(Phase::Authorized(identity));
                     return Ok(());
                 }
                 if let Ok(token) = password_token(&self.client).await {
@@ -219,10 +213,7 @@ impl LoginSession {
                     .get_me()
                     .await
                     .map_err(|e| Error::Message(format!("获取当前用户失败: {e}")))?;
-                Phase::Authorized {
-                    user_id: me.id().bare_id_unchecked(),
-                    username: me.username().unwrap_or_default().into(),
-                }
+                Phase::Authorized(super::tg_groups::identity(&me))
             }
             Ok(LoginToken::MigrateTo(_)) => {
                 return Err(Error::Message("数据中心再次变更，请重新扫码".into()))
@@ -267,15 +258,14 @@ async fn password_token(client: &Client) -> Result<PasswordToken> {
     Ok(PasswordToken::new(password))
 }
 
-async fn authorized_user(client: &Client) -> Option<(i64, String)> {
+async fn authorized_user(
+    client: &Client,
+) -> Option<crate::model::tg::model::mtg_account::TelegramIdentity> {
     if !client.is_authorized().await.ok()? {
         return None;
     }
     let user = client.get_me().await.ok()?;
-    Some((
-        user.id().bare_id_unchecked(),
-        user.username().unwrap_or_default().into(),
-    ))
+    Some(super::tg_groups::identity(&user))
 }
 
 fn is_transient_login_error(message: &str) -> bool {

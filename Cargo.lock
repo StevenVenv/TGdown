@@ -4559,6 +4559,7 @@ dependencies = [
  "fs-err",
  "futures",
  "grammers-client",
+ "grammers-mtproto",
  "grammers-mtsender",
  "grammers-session",
  "grammers-tl-types",

@@ -4,6 +4,11 @@ use crate::model::tg::model::mtg_proxy::TgProxyModel;
 use crate::service::prelude::*;
 use validator::Validate;
 
+/// No proxy configuration or account credentials are needed for direct probes.
+pub async fn test_direct() -> impl IntoResponse {
+    ApiResponse::ok(proxy_test::test_direct().await)
+}
+
 /// 获取代理配置
 pub async fn get() -> impl IntoResponse {
     let r = TgProxyModel::get().await;

@@ -9,6 +9,8 @@ pub struct TgAccountResp {
     pub id: i64,
     pub account_type: String,
     pub name: String,
+    #[serde(default)]
+    pub display_name: Option<String>,
     pub api_id: i32,
     /// api_hash 仅回显掩码，避免泄露
     pub api_hash: String,

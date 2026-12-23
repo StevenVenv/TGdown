@@ -388,7 +388,7 @@ impl BotApiClient {
         let chat = self
             .call("getChat", Some(serde_json::json!({ "chat_id": chat_id })))
             .await?;
-        let Some(file_id) = chat["result"]["photo"]["small_file_id"].as_str() else {
+        let Some(file_id) = chat_photo_id(&chat["result"]["photo"]) else {
             return Ok(None);
         };
         self.download_file(file_id).await.map(Some)
@@ -454,9 +454,26 @@ impl BotApiClient {
     }
 }
 
+fn chat_photo_id(photo: &Value) -> Option<&str> {
+    ["small_file_id", "big_file_id"]
+        .iter()
+        .find_map(|key| photo[*key].as_str().filter(|id| !id.trim().is_empty()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::BotApiClient;
+
+    #[test]
+    fn prefer_small_chat_photos_and_allow_missing_photos() {
+        use serde_json::json;
+        assert_eq!(
+            super::chat_photo_id(&json!({"small_file_id":"a", "big_file_id":"b"})),
+            Some("a")
+        );
+        assert_eq!(super::chat_photo_id(&json!({"big_file_id":"b"})), Some("b"));
+        assert_eq!(super::chat_photo_id(&json!(null)), None);
+    }
 
     #[test]
     fn parses_each_chat_once_from_supported_update_shapes() {

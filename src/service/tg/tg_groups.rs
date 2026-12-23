@@ -1,5 +1,6 @@
 use crate::common::error::{Error, Result};
 use crate::model::prelude::*;
+use crate::model::tg::model::mtg_account::TelegramIdentity;
 use base64::Engine as _;
 use grammers_client::media::ChatPhoto;
 use grammers_client::{peer::Peer, Client};
@@ -11,10 +12,12 @@ use std::collections::HashMap;
 pub struct GroupQuery {
     #[serde(with = "i64_to_string")]
     pub id: i64,
+    #[serde(default)]
+    pub refresh: bool,
 }
 
 /// 单个会话（群组/频道）信息
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct TgChatItem {
     /// Telegram 的 peer id
     #[serde(with = "i64_to_string")]
@@ -25,6 +28,8 @@ pub struct TgChatItem {
     pub username: String,
     /// 已加入（在对话列表中即视为已加入）
     pub joined: bool,
+    #[serde(default, with = "option_string_or_i64")]
+    pub photo_id: Option<i64>,
 }
 
 impl TgChatItem {
@@ -43,6 +48,12 @@ impl TgChatItem {
             title: peer.name().unwrap_or_default().to_string(),
             username: peer.username().unwrap_or_default().to_string(),
             joined: true,
+            photo_id: match peer {
+                Peer::Channel(channel) => channel.photo(),
+                Peer::Group(group) => group.photo(),
+                _ => None,
+            }
+            .map(|photo| photo.photo_id),
         })
     }
 }
@@ -81,11 +92,36 @@ async fn photo_data_url(client: &Client, photo: &ChatPhoto) -> Option<String> {
 /// Telegram profile details for the currently logged-in user.
 #[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct TgProfile {
+    pub display_name: String,
+    pub phone: Option<String>,
     pub avatar_data_url: Option<String>,
 }
 
+pub fn identity(user: &grammers_client::peer::User) -> TelegramIdentity {
+    let user_id = user.id().bare_id_unchecked();
+    let username = user.username().unwrap_or_default().to_owned();
+    let name = user.full_name();
+    let display_name = match name.trim() {
+        "" if username.is_empty() => format!("TG {user_id}"),
+        "" => format!("@{username}"),
+        name => name.chars().take(255).collect(),
+    };
+    let phone = user
+        .phone()
+        .map(str::trim)
+        .map(|s| s.trim_start_matches('+'))
+        .filter(|s| !s.is_empty() && s.len() <= 31 && s.bytes().all(|b| b.is_ascii_digit()))
+        .map(|s| format!("+{s}"));
+    TelegramIdentity {
+        user_id,
+        username,
+        display_name,
+        phone,
+    }
+}
+
 /// Get the logged-in account's Telegram profile and small avatar.
-pub async fn profile(client: &Client) -> Result<TgProfile> {
+pub async fn profile(client: &Client) -> Result<(TelegramIdentity, TgProfile)> {
     let me = client
         .get_me()
         .await
@@ -103,7 +139,13 @@ pub async fn profile(client: &Client) -> Result<TgProfile> {
         Some(photo) => photo_data_url(client, &photo).await,
         None => None,
     };
-    Ok(TgProfile { avatar_data_url })
+    let identity = identity(&me);
+    let profile = TgProfile {
+        display_name: identity.display_name.clone(),
+        phone: identity.phone.clone(),
+        avatar_data_url,
+    };
+    Ok((identity, profile))
 }
 
 /// 列出当前账号已加入的群组与频道
@@ -143,7 +185,7 @@ pub async fn list_joined_with_peers(
     Ok((out, peers))
 }
 
-fn avatar_peer_id(peer_id: i64, chat_type: &str) -> Result<PeerId> {
+pub(super) fn avatar_peer_id(peer_id: i64, chat_type: &str) -> Result<PeerId> {
     let peer_id = PeerId::from_bot_api_dialog_id(peer_id)
         .ok_or_else(|| Error::Message("群组编号无效".into()))?;
     let expected_kind = match chat_type {

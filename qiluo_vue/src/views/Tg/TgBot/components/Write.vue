@@ -3,9 +3,10 @@ import { Form, FormSchema } from '@/components/Form'
 import { useForm } from '@/hooks/web/useForm'
 import { PropType, computed, watch, ref } from 'vue'
 import { useValidator } from '@/hooks/web/useValidator'
-import { ElAlert } from 'element-plus'
+import { useMediaQuery } from '@vueuse/core'
 
 const { required } = useValidator()
+const narrow = useMediaQuery('(max-width: 520px)')
 
 const props = defineProps({
   currentRow: {
@@ -28,36 +29,20 @@ const formSchema = ref<FormSchema[]>([
     field: 'name',
     label: '机器人名称',
     component: 'Input',
+    colProps: { span: 24 },
     componentProps: {
-      placeholder: '便于区分的备注名，如：上传机器人'
+      placeholder: '例如：上传机器人'
     }
   },
   {
     field: 'bot_token',
     label: 'Bot Token',
     component: 'Input',
+    colProps: { span: 24 },
     componentProps: {
-      placeholder: '由 @BotFather 下发；编辑时留空表示不更换',
+      placeholder: props.actionType === 'edit' ? '留空则不更换' : '粘贴 @BotFather 提供的 Token',
       type: 'password',
       showPassword: true
-    }
-  },
-  {
-    field: 'help',
-    label: '',
-    component: 'Input',
-    hidden: true,
-    colProps: { span: 24 },
-    formItemProps: {
-      slots: {
-        default: () => (
-          <ElAlert
-            type="info"
-            show-icon={false}
-            title="机器人账号用于「上传」：把下载好的媒体文件发送到指定频道或群组。需先在目标频道/群组中把机器人设为管理员。"
-          />
-        )
-      }
     }
   },
   {
@@ -111,5 +96,11 @@ defineExpose({
 </script>
 
 <template>
-  <Form :rules="rules" @register="formRegister" :schema="formSchema" />
+  <Form
+    :rules="rules"
+    @register="formRegister"
+    :schema="formSchema"
+    :label-position="narrow ? 'top' : 'right'"
+    :label-width="narrow ? 'auto' : '96px'"
+  />
 </template>

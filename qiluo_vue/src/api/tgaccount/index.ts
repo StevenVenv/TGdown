@@ -15,6 +15,7 @@ export interface TgAccountType {
   id: string
   account_type: AccountType
   name: string
+  display_name?: string | null
   api_id: number
   api_hash: string
   bot_token: string

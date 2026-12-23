@@ -13,10 +13,10 @@ import { useTable } from '@/hooks/web/useTable'
 import { Table, TableColumn } from '@/components/Table'
 import { Search } from '@/components/Search'
 import { FormSchema } from '@/components/Form'
-import { ContentWrap } from '@/components/ContentWrap'
+import TgPage from '@/views/Tg/components/TgPage.vue'
 import { Dialog } from '@/components/Dialog'
 import { BaseButton } from '@/components/Button'
-import { ElAvatar, ElTag, ElMessageBox, ElMessage } from 'element-plus'
+import { ElAvatar, ElTag, ElAlert, ElMessageBox, ElMessage } from 'element-plus'
 import { GetTgBotAvatar } from '@/api/tgbotchat'
 import Write from './components/Write.vue'
 import BotChats from './components/BotChats.vue'
@@ -41,7 +41,7 @@ const { tableRegister, tableState, tableMethods } = useTable({
   }
 })
 
-const { dataList, loading, total, page_size, page_num } = tableState
+const { dataList, loading, loadError, total, page_size, page_num } = tableState
 const { getList } = tableMethods
 
 const avatars = ref<Record<string, string>>({})
@@ -144,7 +144,8 @@ const tableColumns = reactive<TableColumn[]>([
   {
     field: 'action',
     label: '操作',
-    width: 380,
+    width: 290,
+    fixed: 'right',
     slots: {
       default: (data: any) => {
         const row = data.row as TgAccountType
@@ -191,7 +192,8 @@ const searchSchema = reactive<FormSchema[]>([
 const searchParams = ref({})
 const setSearchParams = (data: any) => {
   searchParams.value = data
-  getList()
+  if (page_num.value === 1) void getList()
+  else page_num.value = 1
 }
 
 /** 批量检测 */
@@ -335,25 +337,56 @@ const delAction = async (row: TgAccountType) => {
 </script>
 
 <template>
-  <ContentWrap>
-    <Search :schema="searchSchema" @reset="setSearchParams" @search="setSearchParams" />
-    <div class="mb-10px">
-      <BaseButton type="primary" @click="addAction()">新增账号</BaseButton>
-      <BaseButton class="ml-8px" :loading="refreshLoading" @click="refreshAll">
+  <TgPage
+    title="TG 机器人"
+    description="配置用于上传的机器人，管理目标会话，并检测连接状态。"
+    icon="vi-ep:chat-dot-round"
+  >
+    <template #actions>
+      <BaseButton :loading="refreshLoading" :disabled="!!checkingId" @click="refreshAll">
         批量检测状态
       </BaseButton>
-    </div>
+      <BaseButton type="primary" @click="addAction()">新增机器人</BaseButton>
+    </template>
+    <Search
+      :schema="searchSchema"
+      :search-loading="loading"
+      :reset-loading="loading"
+      @reset="setSearchParams"
+      @search="setSearchParams"
+    />
+    <ElAlert
+      v-if="loadError"
+      :title="loadError"
+      :description="
+        dataList.length ? '当前显示上次成功加载的数据，请重试获取最新结果。' : undefined
+      "
+      type="error"
+      show-icon
+      :closable="false"
+      class="mb-16px"
+    >
+      <BaseButton :loading="loading" size="small" @click="getList">重新加载</BaseButton>
+    </ElAlert>
     <Table
+      v-if="!loadError || dataList.length"
       v-model:page-size="page_size"
       v-model:current-page="page_num"
+      empty-text="暂无机器人，可新增机器人或调整筛选条件"
       :columns="tableColumns"
       :data="dataList"
       :loading="loading"
-      :pagination="{ total }"
+      :pagination="{ total, pagerCount: 5 }"
       @register="tableRegister"
     />
     <BotChats ref="chatsRef" />
-    <Dialog v-model="dialogVisible" :title="dialogTitle" max-height="600px">
+    <Dialog
+      v-model="dialogVisible"
+      :title="dialogTitle"
+      width="min(480px, calc(100vw - 32px))"
+      max-height="calc(100dvh - 200px)"
+      fit-content
+    >
       <Write
         v-if="dialogVisible"
         ref="writeRef"
@@ -366,7 +399,7 @@ const delAction = async (row: TgAccountType) => {
         <BaseButton type="primary" :loading="saveLoading" @click="save">确定</BaseButton>
       </template>
     </Dialog>
-  </ContentWrap>
+  </TgPage>
 </template>
 
 <style lang="less">

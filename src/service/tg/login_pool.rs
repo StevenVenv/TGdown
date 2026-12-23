@@ -18,7 +18,7 @@ pub enum Phase {
     Code(LoginToken),
     Qr { token: String, expires: i32 },
     Password(PasswordToken),
-    Authorized { user_id: i64, username: String },
+    Authorized(crate::model::tg::model::mtg_account::TelegramIdentity),
 }
 pub struct LoginSession {
     pub client: Client,
@@ -174,7 +174,7 @@ async fn cached_session(account_id: i64) -> Option<AccountSession> {
         .cloned()?;
     let expired = {
         let session = entry.lock().await;
-        !matches!(session.phase, Phase::Authorized { .. })
+        !matches!(session.phase, Phase::Authorized(_))
             && session.last_activity.elapsed() >= SESSION_TTL
     };
     if !expired {
@@ -251,7 +251,7 @@ impl LoginSession {
     }
 
     pub fn expire_pending(&mut self) {
-        if !matches!(self.phase, Phase::Authorized { .. })
+        if !matches!(self.phase, Phase::Authorized(_))
             && self.last_activity.elapsed() >= SESSION_TTL
         {
             self.set_phase(Phase::Idle);
@@ -261,7 +261,7 @@ impl LoginSession {
     /// Invalidate the in-memory login authorization state after a failed one-time code or
     /// a confirmed expired QR token. This avoids reusing stale phone/password tokens.
     pub fn reset_pending_auth(&mut self) {
-        if !matches!(self.phase, Phase::Authorized { .. }) {
+        if !matches!(self.phase, Phase::Authorized(_)) {
             self.set_phase(Phase::Idle);
         }
     }

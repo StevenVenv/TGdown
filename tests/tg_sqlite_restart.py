@@ -19,6 +19,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 TABLES = {
     'tg_account', 'tg_app_config', 'tg_bot_chat', 'tg_proxy_config',
+    'tg_account_profile', 'tg_group_cache', 'tg_group_avatar',
     'tg_download_task_state', 'tg_download_template', 'tg_download_keyword_library',
 }
 MENUS = {'TgAccountSettings', 'TgDownload', 'TgDownloadMedia', 'TgDownloadTemplates'}
@@ -158,7 +159,12 @@ def run(binary, web, work):
         source = work / good['records'][0]['local_path']
         source.parent.mkdir(parents=True)
         source.write_bytes(b'test')
+        groups = [(41, '[]'), (42, json.dumps([dict(peer_id='-1000000000042', chat_type='channel',
+                   title='测试频道', username='', joined=True, photo_id='9007199254740993')]))]
         with conn:
+            conn.executemany('INSERT INTO tg_group_cache(account_id, snapshot) VALUES (?, ?)', groups)
+            conn.execute('INSERT INTO tg_group_avatar(account_id,peer_id,photo_id,data_url) VALUES (?, ?, ?, ?)',
+                         (42, -1000000000042, 9007199254740993, 'fixture-image'))
             conn.executemany('INSERT INTO tg_download_task_state(task_id,snapshot_json) VALUES (?,?)',
                              [(1, json.dumps(good)), (2, json.dumps(missing)), (3, json.dumps(long_name))])
         with server(binary, work, db):
@@ -192,6 +198,10 @@ def run(binary, web, work):
         with server(binary, work, db):
             assert menus == check_schema(conn)
             assert snapshots(conn) == rows
+            assert conn.execute('SELECT account_id,snapshot FROM tg_group_cache ORDER BY account_id').fetchall() == groups
+            assert conn.execute('SELECT photo_id,data_url FROM tg_group_avatar WHERE account_id=42').fetchone() == (
+                9007199254740993, 'fixture-image')
+        print('PASS  Group snapshots (empty and populated) and avatar survived restarts')
         assert snapshots(conn) == rows and source.read_bytes() == b'test'
         assert long_source.read_bytes() == processed.read_bytes() == b'long'
         assert conn.execute('PRAGMA integrity_check').fetchone() == ('ok',)

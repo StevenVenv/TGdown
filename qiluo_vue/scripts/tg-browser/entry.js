@@ -1,4 +1,5 @@
 // Only loaded by the isolated Vite browser tests. No live API is used.
+import '@/plugins/unocss'
 import '@/styles/index.less'
 import { createApp, h, ref } from 'vue'
 import { setupStore } from '@/store'
@@ -20,6 +21,7 @@ const modules = {
   groups: () => import('@/views/Tg/TgUser/components/GroupsDialog.vue'),
   download: () => import('@/views/Tg/Download/Download.vue'),
   bots: () => import('@/views/Tg/TgBot/components/BotChats.vue'),
+  botAccounts: () => import('@/views/Tg/TgBot/TgBot.vue'),
   accounts: () => import('@/views/Tg/TgUser/TgUser.vue')
 }
 const name = new URLSearchParams(location.search).get('component') || 'proxy'

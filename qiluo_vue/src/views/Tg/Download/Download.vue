@@ -318,7 +318,8 @@ const loadGroupAvatars = async (
 ) => {
   for (const group of groups) {
     if (!isCurrent()) return
-    const key = accountId + ':' + group.peer_id + ':' + group.chat_type
+    if (group.photo_id === null) continue
+    const key = [accountId, group.peer_id, group.chat_type, group.photo_id].join(':')
     if (avatarCache.has(key)) {
       group.avatar_data_url = avatarCache.get(key)
       continue

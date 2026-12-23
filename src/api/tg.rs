@@ -203,6 +203,12 @@ fn tg_app_config_routes() -> WebPath {
 fn tg_proxy_routes() -> WebPath {
     WebPath::new()
         .route(
+            "/test_direct",
+            WebPathType::Post,
+            Some("检测本机直连 Telegram"),
+            post(stg_proxy::test_direct),
+        )
+        .route(
             "/get",
             WebPathType::Get,
             Some("获取代理配置"),
