@@ -5,6 +5,7 @@ dist-ssr
 *.local
 /dist*
 *-lock.*
+!pnpm-lock.yaml
 pnpm-debug
 stats.html
 .idea
