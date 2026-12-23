@@ -3,10 +3,7 @@ pub use super::entity::test_article::{self, ActiveModel, Model as TestArticleMod
 use crate::model::prelude::*;
 
 impl TestArticleModel {
-    pub async fn list(
-        arg: PageParams,
-        search: TestArticleSearch,
-    ) -> Result<ListData<TestArticleResp>> {
+    pub async fn list(arg: PageParams, search: TestArticleSearch) -> Result<ListData<TestArticleResp>> {
         let page_num = arg.page_num.unwrap_or(1);
         let page_per_size = arg.page_size.unwrap_or(10);
         let db = DB().await;
@@ -34,12 +31,7 @@ impl TestArticleModel {
             .paginate(db, page_per_size);
         let total_pages = paginator.num_pages().await?;
         let list = paginator.fetch_page(page_num - 1).await?;
-        Ok(ListData {
-            list,
-            total,
-            total_pages,
-            page_num,
-        })
+        Ok(ListData { list, total, total_pages, page_num })
     }
 
     pub async fn add(arg: TestArticleAdd) -> Result<String> {

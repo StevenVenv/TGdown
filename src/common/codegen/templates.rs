@@ -423,8 +423,8 @@ pub mod {{ model_file_name }};
 "#;
 
 // ===================== 前端 Vue 模板 =====================
-// 前端模板使用独立的 .tera 文件，通过 Tera::new() 从文件加载
-// 在 .tera 文件中，Vue 的 {{ }} 用 {{ '{' }} 和 {{ '}' }} 输出，避免与 Tera 语法冲突
+// 前端模板使用 [[name]] 占位符，保留 Vue 自身的 {{ expression }} 插值。
+// 渲染器单次扫描并插入上下文值。
 // 文件位于: src/common/codegen/tera_templates/
 //   - frontend_view.tera  (列表页)
 //   - frontend_write.tera (表单组件)

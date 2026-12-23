@@ -1,7 +1,7 @@
 <script setup lang="tsx">
 import { reactive, ref, unref } from 'vue'
-import { Get{{model_name}}List, Add{{model_name}}, Edit{{model_name}}, Del{{model_name}} } from '@/api/{{api_dir_name}}'
-{{belongs_to_api_imports}}
+import { Get[[model_name]]List, Add[[model_name]], Edit[[model_name]], Del[[model_name]] } from '@/api/[[api_dir_name]]'
+[[belongs_to_api_imports]]
 import { useTable } from '@/hooks/web/useTable'
 import { useI18n } from '@/hooks/web/useI18n'
 import { Table, TableColumn } from '@/components/Table'
@@ -22,14 +22,14 @@ const { tableRegister, tableState, tableMethods } = useTable({
       page_size: unref(page_size),
       ...unref(searchParams)
     }
-    const res = await Get{{model_name}}List(params)
+    const res = await Get[[model_name]]List(params)
     return {
       list: res.data.list || [],
       total: res.data.total
     }
   },
   fetchDelApi: async () => {
-    const res = await Del{{model_name}}(unref(id) as string)
+    const res = await Del[[model_name]](unref(id) as string)
     return !!res
   }
 })
@@ -43,7 +43,7 @@ const tableColumns = reactive<TableColumn[]>([
     label: t('menuuser.index'),
     type: 'index'
   },
-{{list_columns}}
+[[list_columns]]
   {
     field: 'action',
     label: t('menuuser.action'),
@@ -71,14 +71,14 @@ const tableColumns = reactive<TableColumn[]>([
 
 const id = ref<string>()
 const delData = async (row: any) => {
-  id.value = row.{{primary_key}}
+  id.value = row.[[primary_key]]
   await delList(1).finally(() => {
     console.log('删除成功')
   })
 }
 
 const searchSchema = reactive<FormSchema[]>([
-{{search_columns}}
+[[search_columns]]
 ])
 
 const searchParams = ref({})
@@ -87,7 +87,7 @@ const setSearchParams = (data: any) => {
   getList()
 }
 
-{{belongs_to_setup}}
+[[belongs_to_setup]]
 
 const dialogVisible = ref(false)
 const dialogTitle = ref('')
@@ -114,7 +114,7 @@ const AddAction = () => {
   dialogTitle.value = t('dialog.add')
   actionType.value = 'add'
   const addRow: Record<string, any> = {
-{{add_defaults}}
+[[add_defaults]]
   }
   currentRow.value = addRow
   dialogVisible.value = true
@@ -126,12 +126,12 @@ const save = async () => {
   if (formData) {
     saveLoading.value = true
     if (actionType.value === 'edit') {
-      const res = await Edit{{model_name}}(formData)
+      const res = await Edit[[model_name]](formData)
       if (res) {
         getList()
       }
     } else {
-      const res = await Add{{model_name}}(formData)
+      const res = await Add[[model_name]](formData)
       if (res) {
         getList()
       }

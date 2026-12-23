@@ -25,6 +25,9 @@ pub async fn scan_entities() -> impl IntoResponse {
 
 /// 生成代码
 pub async fn generate(VJson(arg): VJson<CodeGenRequest>) -> impl IntoResponse {
+    if let Err(error) = generator::validate_entity_path_parts(&arg.module_name, &arg.table_name) {
+        return ApiResponse::bad_request(error.to_string());
+    }
     let model_path = get_model_base_path();
 
     // 从 Entity 文件解析信息

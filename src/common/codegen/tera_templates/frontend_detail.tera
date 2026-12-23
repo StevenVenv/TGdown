@@ -17,7 +17,7 @@ const props = defineProps({
 <template>
   <div v-if="currentRow" class="detail-container">
     <div class="detail-grid">
-{{detail_fields}}
+[[detail_fields]]
     </div>
   </div>
 </template>

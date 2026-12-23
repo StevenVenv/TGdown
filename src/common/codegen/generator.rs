@@ -1,22 +1,13 @@
-use super::parser::{
-    camel_case, scan_entities, EntityInfo, FieldConfig, FieldInfo, RelationInfo, RelationKind,
-};
+use super::context::{build_tera_context, field_to_json, FieldValidation};
+use super::locale::generate_locale_snippet;
+use super::parser::{scan_entities, EntityInfo, FieldConfig};
+use super::render::{render_file_template, render_frontend_template, render_template};
 use super::templates::*;
 use crate::common::error::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashMap;
-use tera::{Context, Tera};
 use validator::Validate;
-
-#[derive(Debug, Clone, Default)]
-struct FieldValidation {
-    required: Option<bool>,
-    min_length: Option<i32>,
-    max_length: Option<i32>,
-    pattern: Option<String>,
-    pattern_message: Option<String>,
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize, Validate)]
 pub struct CodeGenRequest {
@@ -156,6 +147,8 @@ pub fn generate_code(
             field_validation_map.insert(c.field_name.clone(), v);
         }
     }
+
+    validate_generated_identifiers(&entity)?;
 
     if let Some(ds) = enable_data_scope {
         entity.has_data_scope = ds;
@@ -301,18 +294,24 @@ pub fn generate_code(
     // 11. 生成多语言翻译片段
     let (zh_locale, en_locale) = generate_locale_snippet(&entity);
     files.push(GeneratedFile {
-        path: "src/locales/menuuser.zh-CN.snippet.json".to_string(),
+        path: format!(
+            "src/locales/snippets/{}/{}.zh-CN.txt",
+            entity.module_name, entity.table_name
+        ),
         content: zh_locale,
-        file_type: "json".to_string(),
+        file_type: "text".to_string(),
         description: format!(
             "{} 中文翻译片段（合并到 zh-CN.ts menuuser）",
             entity.model_name
         ),
     });
     files.push(GeneratedFile {
-        path: "src/locales/menuuser.en.snippet.json".to_string(),
+        path: format!(
+            "src/locales/snippets/{}/{}.en.txt",
+            entity.module_name, entity.table_name
+        ),
         content: en_locale,
-        file_type: "json".to_string(),
+        file_type: "text".to_string(),
         description: format!(
             "{} English translation snippet (merge into en.ts menuuser)",
             entity.model_name
@@ -326,776 +325,6 @@ pub fn generate_code(
     })
 }
 
-/// 为单个字段生成独立 rules 对象中的一条规则
-/// 例如: `  name: [{ required: true, message: t('menuuser.name') + t('button.required'), trigger: 'blur' }],`
-/// 如果无规则则返回 None
-fn build_field_rules_entry(
-    f: &FieldInfo,
-    field_validation_map: &HashMap<String, FieldValidation>,
-) -> Option<String> {
-    let mut rules: Vec<String> = Vec::new();
-
-    let fc = field_validation_map.get(&f.name);
-    let is_required = fc.and_then(|c| c.required).unwrap_or(!f.is_optional);
-    let min_len = fc.and_then(|c| c.min_length);
-    let max_len = fc.and_then(|c| c.max_length);
-    let pat = fc.and_then(|c| c.pattern.as_deref());
-    let pat_msg = fc.and_then(|c| c.pattern_message.as_deref());
-
-    if is_required {
-        rules.push(format!("{{ required: true, message: t('menuuser.{}') + t('button.required'), trigger: 'blur' }}", f.name));
-    }
-    if let Some(min) = min_len {
-        rules.push(format!(
-            "{{ min: {}, message: t('menuuser.{}') + '不能少于{}个字符', trigger: 'blur' }}",
-            min, f.name, min
-        ));
-    }
-    if let Some(max) = max_len {
-        rules.push(format!(
-            "{{ max: {}, message: t('menuuser.{}') + '不能超过{}个字符', trigger: 'blur' }}",
-            max, f.name, max
-        ));
-    }
-    if let Some(pattern) = pat {
-        let msg = pat_msg.unwrap_or("格式不正确");
-        rules.push(format!(
-            "{{ pattern: /{}/, message: '{}', trigger: 'blur' }}",
-            pattern, msg
-        ));
-    }
-
-    if rules.is_empty() {
-        None
-    } else {
-        Some(format!("  {}: [{}],", f.name, rules.join(", ")))
-    }
-}
-fn build_tera_context(
-    entity: &EntityInfo,
-    field_validation_map: &HashMap<String, FieldValidation>,
-    data_scope_enabled: bool,
-) -> serde_json::Value {
-    let resp_fields: Vec<serde_json::Value> = entity.fields.iter().map(field_to_json).collect();
-
-    // 搜索字段
-    let search_fields: Vec<serde_json::Value> =
-        entity.searchable_fields.iter().map(field_to_json).collect();
-
-    // Add 字段（排除主键和时间）
-    let add_fields: Vec<serde_json::Value> = entity
-        .form_fields
-        .iter()
-        .filter(|f| !f.is_primary_key)
-        .map(field_to_json)
-        .collect();
-
-    // Edit 字段（排除主键，模板已单独硬编码 primary_key）
-    let edit_fields: Vec<serde_json::Value> = entity
-        .form_fields
-        .iter()
-        .filter(|f| !f.is_primary_key)
-        .map(field_to_json)
-        .collect();
-
-    // 列表展示字段（排除主键在 action 列展示）
-    let list_fields: Vec<serde_json::Value> =
-        entity.list_fields.iter().map(field_to_json).collect();
-
-    let mut sort_fields: Vec<&FieldInfo> = entity
-        .fields
-        .iter()
-        .filter(|f| f.sortable && f.sort_priority > 0)
-        .collect();
-    sort_fields.sort_by(|a, b| b.sort_priority.cmp(&a.sort_priority));
-
-    let has_default_sort_field = !sort_fields.is_empty();
-
-    // default_sort_chain: 生成的 Rust 默认排序代码块（支持每个字段独立 asc/desc）
-    let default_sort_chain = if sort_fields.is_empty() {
-        String::new()
-    } else {
-        sort_fields
-            .iter()
-            .map(|f| {
-                let col = format!("{}::Column::{}", entity.entity_mod_name(), f.pascal_name);
-                if f.sort_order == "asc" {
-                    format!("rmodel = rmodel.order_by_asc({});", col)
-                } else {
-                    format!("rmodel = rmodel.order_by_desc({});", col)
-                }
-            })
-            .collect::<Vec<_>>()
-            .join("\n\t")
-    };
-
-    // 表单字段（前端 Write.vue）
-    let form_fields: Vec<serde_json::Value> =
-        entity.form_fields.iter().map(field_to_json).collect();
-
-    // ========== 前端模板展开的纯文本变量 ==========
-
-    // 辅助函数：获取字段的实际组件类型（component_override 优先）
-    let resolve_component = |f: &FieldInfo| -> String {
-        if let Some(ref override_comp) = f.component_override {
-            override_comp.clone()
-        } else {
-            f.frontend_component.clone()
-        }
-    };
-
-    // list_columns: 表格列定义（前端不显示主键，由 index 列代替）
-    let list_columns_text = entity.list_fields.iter()
-        .filter(|f| !f.is_primary_key)
-        .map(|f| {
-            let label = format!("t('menuuser.{}')", f.name);
-            let comp = resolve_component(f);
-            let is_image = comp == "Upload" && ["image", "img", "avatar", "pic", "cover", "photo", "thumbnail"].iter().any(|kw| f.name.contains(kw));
-            let sort_attr = if f.sortable { ",\n    sortable: true" } else { "" };
-            if is_image {
-                format!("  {{\n    field: '{}',\n    label: {},\n    width: 100{},{}    slots: {{\n      default: (data: any) => data.row.{} ? <ElImage style=\"width: 50px; height: 50px; border-radius: 4px\" src={{data.row.{}}} fit=\"cover\" /> : null \n    }}\n  }},", f.name, label, sort_attr, if f.sortable { "" } else { "\n    " }, f.name, f.name)
-            } else {
-                match comp.as_str() {
-                    "DatePicker" => format!("  {{\n    field: '{}',\n    label: {},\n    width: 180{}\n  }},", f.name, label, sort_attr),
-                    "Switch" => format!("  {{\n    field: '{}',\n    label: {},\n    width: 100{},{}    slots: {{\n      default: (data: any) => data.row.{} ? <el-tag type=\"success\">启用</el-tag> : <el-tag type=\"info\">禁用</el-tag>\n    }}\n  }},", f.name, label, sort_attr, if f.sortable { "" } else { "\n    " }, f.name),
-                    "Select" | "Radio" => format!("  {{\n    field: '{}',\n    label: {},\n    width: 120{}\n  }},", f.name, label, sort_attr),
-                    _ => format!("  {{\n    field: '{}',\n    label: {}{}\n  }},", f.name, label, sort_attr),
-                }
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-
-    // ========== BelongsTo 相关代码生成 ==========
-
-    // 收集所有 BelongsTo 关系（去重）
-    let mut seen_targets = Vec::new();
-    let belongs_to_rels: Vec<&RelationInfo> = entity
-        .belongs_to_fields
-        .iter()
-        .filter_map(|f| f.relation.as_ref())
-        .filter(|r| matches!(r.kind, RelationKind::BelongsTo))
-        .filter(|r| {
-            if seen_targets.contains(&r.target_entity) {
-                false
-            } else {
-                seen_targets.push(r.target_entity.clone());
-                true
-            }
-        })
-        .collect();
-
-    // belongs_to_api_imports: 远程搜索 API import 语句
-    let belongs_to_api_imports = belongs_to_rels
-        .iter()
-        .map(|r| {
-            let target_api_dir = format!("{}/{}", r.target_module, r.target_model);
-            format!(
-                "import {{ Get{}List }} from '@/api/{}'",
-                r.target_model, target_api_dir
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-
-    // belongs_to_setup: remote-method 函数和响应式状态
-    let belongs_to_setup = belongs_to_rels
-        .iter()
-        .map(|r| {
-            let target_var = camel_case(&r.target_entity);
-            let target_model = &r.target_model;
-            let display_field = r.display_field.as_deref().unwrap_or("name");
-            format!(
-                r#"const {targetVar}List = ref<any[]>([])
-const loading{targetModel} = ref(false)
-const search{targetModel} = async (query: string) => {{
-  loading{targetModel}.value = true
-  try {{
-    const res = await Get{targetModel}List({{ page_size: 50, {display_field}: query || undefined }})
-    {targetVar}List.value = res.data.list || []
-  }} finally {{
-    loading{targetModel}.value = false
-  }}
-}}"#,
-                targetVar = target_var,
-                targetModel = target_model,
-                display_field = display_field,
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("\n\n");
-
-    // search_columns: 搜索表单 schema
-    let search_columns_text = entity.searchable_fields.iter()
-        .map(|f| {
-            let comp = resolve_component(f);
-            let component = match comp.as_str() {
-                "DatePicker" => "DatePicker",
-                "InputNumber" => "InputNumber",
-                "Switch" => "Switch",
-                "Select" => "Select",
-                "Radio" => "Radio",
-                _ => "Input",
-            };
-            if component == "Select" || component == "Radio" {
-                let opts = sample_options_for_field(&f.name);
-                format!("  {{\n    field: '{}',\n    label: t('menuuser.{}'),\n    component: '{}',\n    componentProps: {{\n      options: {}\n    }}\n  }},", f.name, f.name, component, opts)
-            } else {
-                format!("  {{\n    field: '{}',\n    label: t('menuuser.{}'),\n    component: '{}'\n  }},", f.name, f.name, component)
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-
-    // Upload 组件的 componentProps 模板（复用于必填/选填）
-    let upload_comp_props = r#"{
-      action: '/api/sys/upload',
-      accept: 'image/*',
-      limit: 1,
-      headers: { Authorization: userStore.getTokenType + ' ' + userStore.getToken },
-      on: {
-        success: (response: any, uploadFile: any) => {
-          uploadFile.url = response.data
-        },
-        exceed: () => {
-          ElMessage.warning('最多只能上传1个文件')
-        },
-        beforeUpload: (rawFile: any) => {
-          if (rawFile.size / 1024 / 1024 > 2) {
-            ElMessage.error('文件大小不能超过2MB')
-            return false
-          }
-          return true
-        }
-      },
-      slots: {
-        trigger: () => <el-button type='primary'>点击上传</el-button>,
-        tip: () => <div style='color: #999; font-size: 12px'>只能上传图片文件，且不超过2MB</div>
-      }
-    }"#;
-
-    // form_columns: 表单字段 schema
-    let form_columns_text = entity
-        .form_fields
-        .iter()
-        .map(|f| {
-            let comp = resolve_component(f);
-            let component = match comp.as_str() {
-                "DatePicker" => "DatePicker",
-                "InputNumber" => "InputNumber",
-                "InputTextarea" => "InputTextarea",
-                "Switch" => "Switch",
-                "Select" => "Select",
-                "Radio" => "Radio",
-                "InputPassword" => "InputPassword",
-                "Checkbox" => "Checkbox",
-                "Upload" => "Upload",
-                "Textarea" => "InputTextarea",
-                "TimePicker" => "TimePicker",
-                "DateTimePicker" => "DateTimePicker",
-                _ => "Input",
-            };
-            let has_options = component == "Select" || component == "Radio";
-            let is_belongs_to = has_options
-                && f.relation.is_some()
-                && matches!(f.relation.as_ref().unwrap().kind, RelationKind::BelongsTo);
-            let is_upload = component == "Upload";
-
-            if is_belongs_to {
-                // BelongsTo 字段 → Select 远程搜索
-                let rel = f.relation.as_ref().unwrap();
-                let target_var = camel_case(&rel.target_entity);
-                let target_model = &rel.target_model;
-                format!(
-                    "  {{\
-    field: '{}',\
-    label: t('menuuser.{}'),\
-    component: 'Select',\
-    componentProps: {{\
-      remote: true,\
-      remoteMethod: search{},\
-      options: {}List\
-    }}\
-  }},",
-                    f.name, f.name, target_model, target_var
-                )
-            } else if is_upload {
-                // Upload 字段
-                format!(
-                    "  {{\
-    field: '{}',\
-    label: t('menuuser.{}'),\
-    component: 'Upload',\
-    componentProps: {}\
-  }},",
-                    f.name, f.name, upload_comp_props
-                )
-            } else if has_options {
-                let opts = sample_options_for_field(&f.name);
-                format!(
-                    "  {{\
-    field: '{}',\
-    label: t('menuuser.{}'),\
-    component: '{}',\
-    componentProps: {{\
-      options: {}\
-    }}\
-  }},",
-                    f.name, f.name, component, opts
-                )
-            } else {
-                format!(
-                    "  {{\
-    field: '{}',\
-    label: t('menuuser.{}'),\
-    component: '{}'\
-  }},",
-                    f.name, f.name, component
-                )
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-
-    // form_rules: 独立验证规则对象
-    let form_rules_entries: Vec<String> = entity
-        .form_fields
-        .iter()
-        .filter_map(|f| build_field_rules_entry(f, field_validation_map))
-        .collect();
-    let form_rules_text = if form_rules_entries.is_empty() {
-        String::new()
-    } else {
-        format!(
-            "const rules = reactive({{\n{}\n}})",
-            form_rules_entries.join("\n")
-        )
-    };
-
-    // add_defaults: 新增时的默认值
-    let add_defaults_text = entity
-        .form_fields
-        .iter()
-        .map(|f| {
-            let default = match f.base_type.as_str() {
-                "i32" | "i64" | "u32" | "u64" => "0",
-                "f32" | "f64" => "0",
-                "bool" => "false",
-                _ => "''",
-            };
-            format!("    {}: {},", f.name, default)
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-
-    // detail_fields: 详情展示字段
-    let detail_fields_text = entity.detail_fields.iter()
-        .map(|f| {
-            let label = format!("t('menuuser.{}')", f.name);
-            let comp = resolve_component(f);
-            let name = &f.name;
-            if comp == "Upload" && ["image", "img", "avatar", "pic", "cover", "photo", "thumbnail"].iter().any(|kw| name.contains(kw)) {
-                format!(
-                    "      <div class=\"detail-item\">\n        <span class=\"label\">{{{{ {} }}}}</span>\n        <span class=\"value\">\n          <ElImage v-if=\"currentRow.{}\" style=\"width: 100px; height: 100px; border-radius: 4px\" :src=\"currentRow.{}\" fit=\"cover\" />\n          <span v-else>-</span>\n        </span>\n      </div>",
-                    label, name, name
-                )
-            } else if comp == "DatePicker" || comp == "DateTimePicker" {
-                format!(
-                    "      <div class=\"detail-item\">\n        <span class=\"label\">{{{{ {} }}}}</span>\n        <span class=\"value\">{{{{ formatToDateTime(currentRow.{}) }}}}</span>\n      </div>",
-                    label, name
-                )
-            } else {
-                format!(
-                    "      <div class=\"detail-item\">\n        <span class=\"label\">{{{{ {} }}}}</span>\n        <span class=\"value\">{{{{ currentRow.{} }}}}</span>\n      </div>",
-                    label, name
-                )
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-
-    // Upload 字段检测
-    let upload_field_names: Vec<String> = entity
-        .form_fields
-        .iter()
-        .filter(|f| {
-            let comp = resolve_component(f);
-            comp == "Upload"
-        })
-        .map(|f| f.name.clone())
-        .collect();
-    let has_upload_field = !upload_field_names.is_empty();
-
-    // upload_watch_text: watch 中将字符串转为 Upload file-list 的代码
-    let upload_watch_text = if has_upload_field {
-        upload_field_names.iter()
-            .map(|name| format!(
-                "    if (currentRow.{name} && typeof currentRow.{name} === 'string') {{\n      currentRow.{name} = currentRow.{name}.split(',').filter(Boolean).map((url: string) => ({{ url, name: url.split('/').pop() || url, status: 'success' }}))\n    }}",
-                name = name
-            ))
-            .collect::<Vec<_>>()
-            .join("\n")
-    } else {
-        String::new()
-    };
-
-    // upload_submit_text: submit 中将 file-list 转回字符串的代码
-    let upload_submit_text = if has_upload_field {
-        upload_field_names.iter()
-            .map(|name| format!(
-                "  if (formData.{name} && Array.isArray(formData.{name})) {{\n    formData.{name} = formData.{name}.map((f: any) => f.url || f.response?.data || f.name).filter(Boolean).join(',')\n  }}",
-                name = name
-            ))
-            .collect::<Vec<_>>()
-            .join("\n")
-    } else {
-        String::new()
-    };
-
-    // upload_imports_text: Upload 需要的额外导入
-    let upload_imports_text = if has_upload_field {
-        "import { ElMessage } from 'element-plus'\nimport { useUserStore } from '@/store/modules/user'".to_string()
-    } else {
-        String::new()
-    };
-
-    // upload_setup_text: Upload 需要的 setup 代码
-    let upload_setup_text = if has_upload_field {
-        "const userStore = useUserStore()".to_string()
-    } else {
-        String::new()
-    };
-
-    json!({
-        "module_name": entity.module_name,
-        "table_name": entity.table_name,
-        "model_name": entity.model_name,
-        "primary_key": entity.primary_key,
-        "primary_key_pascal": entity.primary_key_pascal,
-        "entity_mod_name": entity.entity_mod_name(),
-        "args_file_name": entity.args_file_name(),
-        "model_file_name": entity.model_file_name(),
-        "service_file_name": entity.service_file_name(),
-        "model_alias": entity.model_alias(),
-        "resp_name": entity.resp_name(),
-        "add_name": entity.add_name(),
-        "edit_name": entity.edit_name(),
-        "del_name": entity.del_name(),
-        "search_name": entity.search_name(),
-        "api_dir_name": entity.api_dir_name(),
-        "view_dir_name": entity.view_dir_name(),
-        "resp_fields": resp_fields,
-        "search_fields": search_fields,
-        "add_fields": add_fields,
-        "edit_fields": edit_fields,
-        "list_fields": list_fields,
-        "form_fields": form_fields,
-        // 前端模板展开的纯文本
-        "list_columns": list_columns_text,
-        "search_columns": search_columns_text,
-        "form_columns": form_columns_text,
-        "form_rules": form_rules_text,
-        "add_defaults": add_defaults_text,
-        "detail_fields": detail_fields_text,
-        "data_scope_enabled": data_scope_enabled,
-        "has_updated_at": entity.has_updated_at,
-        "is_updated_at_optional": entity.is_updated_at_optional,
-        "belongs_to_api_imports": belongs_to_api_imports,
-        "belongs_to_setup": belongs_to_setup,
-        "has_default_sort_field": has_default_sort_field,
-        "default_sort_chain": default_sort_chain,
-        // Upload 相关
-        "has_upload_field": has_upload_field,
-        "upload_watch_text": upload_watch_text,
-        "upload_submit_text": upload_submit_text,
-        "upload_imports_text": upload_imports_text,
-        "upload_setup_text": upload_setup_text,
-    })
-}
-
-fn field_to_json(f: &FieldInfo) -> serde_json::Value {
-    json!({
-        "name": f.name,
-        "rust_type": f.rust_type,
-        "is_primary_key": f.is_primary_key,
-        "is_optional": f.is_optional,
-        "base_type": f.base_type,
-        "pascal_name": f.pascal_name,
-        "camel_name": f.camel_name,
-        "is_id_field": f.is_id_field,
-        "is_datetime": f.is_datetime,
-        "frontend_component": f.frontend_component,
-        "show_in_list": f.show_in_list,
-        "show_in_search": f.show_in_search,
-        "show_in_form": f.show_in_form,
-        "show_in_detail": f.show_in_detail,
-        "component_override": f.component_override,
-        "sortable": f.sortable,
-        "sort_priority": f.sort_priority,
-        "sort_order": f.sort_order,
-        "has_relation": f.relation.is_some(),
-        "relation_kind": f.relation.as_ref().map(|r| format!("{:?}", r.kind)),
-        "relation_target": f.relation.as_ref().map(|r| r.target_model.clone()),
-        "relation_target_entity": f.relation.as_ref().map(|r| r.target_entity.clone()),
-        "relation_display_field": f.relation.as_ref().and_then(|r| r.display_field.clone()),
-        "fk_field": f.relation.as_ref().and_then(|r| r.fk_field.clone()),
-    })
-}
-
-/// 根据字段名生成示例 options（仅用于 Select/Radio 的 demo 数据）
-fn sample_options_for_field(name: &str) -> &'static str {
-    if name.contains("status")
-        || name.contains("type")
-        || name.contains("level")
-        || name.contains("category")
-    {
-        "[\n      { label: '选项一', value: 1 },\n      { label: '选项二', value: 2 }\n    ]"
-    } else {
-        "[\n      { label: '选项一', value: 1 },\n      { label: '选项二', value: 2 },\n      { label: '选项三', value: 3 }\n    ]"
-    }
-}
-
-/// 根据字段名推断中文标签（用于翻译文件生成）
-fn infer_field_label_zh(name: &str) -> String {
-    // 常见字段名映射
-    match name {
-        "id" => "ID".to_string(),
-        "title" | "name" => "名称".to_string(),
-        "username" => "用户名".to_string(),
-        "password" => "密码".to_string(),
-        "nickname" => "昵称".to_string(),
-        "email" => "邮箱".to_string(),
-        "phone" | "phonenumber" | "mobile" => "电话".to_string(),
-        "avatar" | "head_img" | "headimg" => "头像".to_string(),
-        "status" => "状态".to_string(),
-        "remark" | "description" | "desc" | "content" => "备注".to_string(),
-        "sort" | "order_num" | "order" | "sort_order" => "排序".to_string(),
-        "create_time" | "created_at" => "创建时间".to_string(),
-        "update_time" | "updated_at" => "更新时间".to_string(),
-        "create_by" | "created_by" => "创建人".to_string(),
-        "update_by" | "updated_by" => "更新人".to_string(),
-        "is_deleted" | "deleted" => "是否删除".to_string(),
-        "sex" | "gender" => "性别".to_string(),
-        "age" => "年龄".to_string(),
-        "address" => "地址".to_string(),
-        "url" | "link" | "href" => "链接".to_string(),
-        "image" | "img" | "pic" | "picture" | "cover" | "photo" | "thumbnail" => "图片".to_string(),
-        "file" | "attachment" => "文件".to_string(),
-        "price" | "amount" | "cost" => "金额".to_string(),
-        "count" | "num" | "quantity" | "qty" => "数量".to_string(),
-        "total" => "合计".to_string(),
-        "type" | "category" => "类型".to_string(),
-        "level" => "级别".to_string(),
-        "parent_id" | "parentid" | "pid" => "上级".to_string(),
-        "key" | "code" => "编码".to_string(),
-        "value" | "val" => "值".to_string(),
-        "label" | "text" => "标签".to_string(),
-        "icon" => "图标".to_string(),
-        "path" | "route" => "路径".to_string(),
-        "method" => "方法".to_string(),
-        "permission" => "权限".to_string(),
-        "role" => "角色".to_string(),
-        "department" | "dept" => "部门".to_string(),
-        "leader" => "领导".to_string(),
-        "enabled" | "is_enabled" => "是否启用".to_string(),
-        "disabled" | "is_disabled" => "是否禁用".to_string(),
-        "visible" | "is_visible" => "是否可见".to_string(),
-        "required" | "is_required" => "是否必填".to_string(),
-        "start_time" | "begin_time" => "开始时间".to_string(),
-        "end_time" | "finish_time" => "结束时间".to_string(),
-        "expire_time" => "过期时间".to_string(),
-        "duration" => "时长".to_string(),
-        "rate" | "ratio" => "比率".to_string(),
-        "weight" => "权重".to_string(),
-        "size" => "大小".to_string(),
-        "color" => "颜色".to_string(),
-        "version" => "版本".to_string(),
-        "source" => "来源".to_string(),
-        "target" => "目标".to_string(),
-        "action" => "操作".to_string(),
-        "index" => "序号".to_string(),
-        _ => {
-            // snake_case → 去掉 _id/_code 后缀，按 _ 分割，尝试推断
-            let clean = name
-                .trim_end_matches("_id")
-                .trim_end_matches("_code")
-                .trim_end_matches("_type")
-                .trim_end_matches("_name")
-                .trim_end_matches("_time")
-                .trim_end_matches("_at");
-            if clean != name {
-                // 递归推断去掉后缀后的部分
-                let base = infer_field_label_zh(clean);
-                if name.ends_with("_id") {
-                    format!("{}ID", base)
-                } else if name.ends_with("_code") {
-                    format!("{}编码", base)
-                } else if name.ends_with("_type") {
-                    format!("{}类型", base)
-                } else if name.ends_with("_name") {
-                    format!("{}名称", base)
-                } else if name.ends_with("_time") || name.ends_with("_at") {
-                    format!("{}时间", base)
-                } else {
-                    base
-                }
-            } else {
-                // 无法推断，把 snake_case 转为首字母大写作为兜底
-                name.split('_')
-                    .map(|s| {
-                        let mut c = s.chars();
-                        match c.next() {
-                            None => String::new(),
-                            Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
-                        }
-                    })
-                    .collect::<Vec<_>>()
-                    .join("")
-            }
-        }
-    }
-}
-
-/// 根据字段名推断英文标签（用于翻译文件生成）
-fn infer_field_label_en(name: &str) -> String {
-    match name {
-        "id" => "ID".to_string(),
-        _ => {
-            // snake_case → Title Case
-            name.split('_')
-                .map(|s| {
-                    let mut c = s.chars();
-                    match c.next() {
-                        None => String::new(),
-                        Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join(" ")
-        }
-    }
-}
-
-/// 生成翻译片段内容（zh-CN 和 en）
-fn generate_locale_snippet(entity: &EntityInfo) -> (String, String) {
-    // 已知的 menuuser 通用 key（不需要重复生成）
-    let known_keys = [
-        "index",
-        "action",
-        "username",
-        "password",
-        "role",
-        "remark",
-        "email",
-        "createTime",
-        "department",
-        "status",
-        "enable",
-        "disable",
-        "nickname",
-        "phone",
-        "sex",
-        "leader",
-        "account",
-    ];
-
-    let mut zh_lines = Vec::new();
-    let mut en_lines = Vec::new();
-
-    for f in &entity.fields {
-        // 跳过已知通用 key 和主键
-        if known_keys.contains(&f.name.as_str()) || f.is_primary_key {
-            continue;
-        }
-        let zh_label = infer_field_label_zh(&f.name);
-        let en_label = infer_field_label_en(&f.name);
-        zh_lines.push(format!("    {}: '{}',", f.name, zh_label));
-        en_lines.push(format!("    {}: '{}',", f.name, en_label));
-    }
-
-    let zh_content = format!(
-        "// ====== {} 翻译片段 ======\n// 请将以下内容合并到 src/locales/zh-CN.ts\n\n{}\n",
-        entity.model_name,
-        zh_lines.join("\n")
-    );
-    let en_content = format!(
-        "// ====== {} Translation Snippet ======\n// Merge the following into src/locales/en.ts\n\n{}\n",
-        entity.model_name,
-        en_lines.join("\n")
-    );
-
-    (zh_content, en_content)
-}
-
-/// 渲染 Tera 内联模板（用于后端 Rust 模板，不含 Vue {{ }} 冲突）
-fn render_template(template_str: &str, ctx: &serde_json::Value) -> Result<String> {
-    let context = Context::from_serialize(ctx).map_err(|e| {
-        tracing::error!("[CodeGen] Tera context 构建失败: {}", e);
-        crate::common::error::Error::Message(format!("Tera context error: {}", e))
-    })?;
-
-    let result = Tera::one_off(template_str, &context, false)
-        .map_err(|e| crate::common::error::Error::Message(format!("Tera render error: {}", e)))?;
-
-    let cleaned = clean_output(&result);
-    Ok(cleaned)
-}
-
-/// 渲染前端模板文件（Vue/TS/TSX）
-/// 不使用 Tera 引擎（Tera 无法解析 Vue/TSX 中的 HTML 标签和 JSX 语法），
-/// 改用简单字符串替换：将 {{var}} 占位符替换为 ctx 中对应的值。
-/// 循环/条件逻辑在 Rust 代码中展开，模板文件只包含纯文本 + {{var}} 占位符。
-fn render_file_template(template_name: &str, ctx: &serde_json::Value) -> Result<String> {
-    // 获取模板文件路径
-    let template_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("src/common/codegen/tera_templates");
-
-    let template_path = template_dir.join(template_name);
-
-    let mut template_content = std::fs::read_to_string(&template_path).map_err(|e| {
-        tracing::error!("[CodeGen] 读取模板文件失败: {:?} => {}", template_path, e);
-        crate::common::error::Error::Message(format!(
-            "Failed to read template file {:?}: {}",
-            template_path, e
-        ))
-    })?;
-
-    // 从 ctx 中提取所有简单变量（字符串值），执行字符串替换
-    if let Some(obj) = ctx.as_object() {
-        for (key, value) in obj {
-            // 只替换字符串值，跳过数组/对象（它们通过循环在 Rust 代码中展开为文本）
-            if let Some(s) = value.as_str() {
-                let placeholder = format!("{{{{{}}}}}", key); // {{key}}
-                template_content = template_content.replace(&placeholder, s);
-            }
-        }
-    }
-
-    let cleaned = clean_output(&template_content);
-    Ok(cleaned)
-}
-
-/// 清理模板输出中的多余空行
-fn clean_output(s: &str) -> String {
-    let lines: Vec<&str> = s.lines().collect();
-    let mut result = Vec::new();
-    let mut empty_count = 0;
-
-    for line in lines {
-        if line.trim().is_empty() {
-            empty_count += 1;
-            if empty_count <= 2 {
-                result.push(line);
-            }
-        } else {
-            empty_count = 0;
-            result.push(line);
-        }
-    }
-
-    result.join("\n")
-}
-
 fn capitalize_first(s: &str) -> String {
     let mut c = s.chars();
     match c.next() {
@@ -1104,10 +333,54 @@ fn capitalize_first(s: &str) -> String {
     }
 }
 
+pub fn validate_entity_path_parts(module_name: &str, table_name: &str) -> Result<()> {
+    for (label, value) in [("module name", module_name), ("table name", table_name)] {
+        if !is_generated_identifier(value) {
+            return Err(crate::common::error::Error::bad_request(format!(
+                "invalid generated {label}: {value}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn is_generated_identifier(value: &str) -> bool {
+    let mut chars = value.chars();
+    matches!(chars.next(), Some(c) if c == '_' || c.is_ascii_alphabetic())
+        && chars.all(|c| c == '_' || c.is_ascii_alphanumeric())
+}
+
+fn validate_generated_identifiers(entity: &EntityInfo) -> Result<()> {
+    validate_entity_path_parts(&entity.module_name, &entity.table_name)?;
+
+    for (label, value) in [
+        ("module name", entity.module_name.as_str()),
+        ("table name", entity.table_name.as_str()),
+        ("model name", entity.model_name.as_str()),
+        ("primary key", entity.primary_key.as_str()),
+    ] {
+        if !is_generated_identifier(value) {
+            return Err(crate::common::error::Error::bad_request(format!(
+                "invalid generated {label}: {value}"
+            )));
+        }
+    }
+    for field in &entity.fields {
+        if !is_generated_identifier(&field.name) {
+            return Err(crate::common::error::Error::bad_request(format!(
+                "invalid generated field name: {}",
+                field.name
+            )));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::common::codegen::parser::parse_entity_content;
+    use tera::Tera;
 
     #[test]
     fn test_field_to_json_fk_field() {
@@ -1166,6 +439,75 @@ impl ActiveModelBehavior for ActiveModel {}
             json_val.get("relation").is_none(),
             "不应存在嵌套的 'relation' 字段"
         );
+    }
+
+    #[test]
+    fn frontend_template_replacement_is_single_pass() {
+        let context = serde_json::json!({
+            "first": "[[second]]",
+            "second": "value"
+        });
+        let rendered =
+            render_frontend_template("[[first]] / [[second]]", &context, "test").unwrap();
+        assert_eq!(rendered, "[[second]] / value");
+    }
+
+    #[test]
+    fn frontend_template_preserves_vue_interpolation() {
+        let context = serde_json::json!({ "module_name": "test" });
+        let rendered =
+            render_frontend_template("{{ t('button.add') }} [[module_name]]", &context, "test")
+                .unwrap();
+        assert_eq!(rendered, "{{ t('button.add') }} test");
+    }
+
+    #[test]
+    fn frontend_template_rejects_missing_placeholders() {
+        let error = render_frontend_template("[[missing_name]]", &serde_json::json!({}), "test")
+            .unwrap_err();
+        assert!(error.to_string().contains("missing_name"));
+    }
+
+    #[test]
+    fn generated_identifiers_are_validated_before_rendering() {
+        let entity_source = r#"
+use sea_orm::entity::prelude::*;
+#[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+#[sea_orm(table_name = "test_api")]
+pub struct Model {
+    #[sea_orm(primary_key, auto_increment = false)]
+    pub id: i64,
+    pub name: String,
+}
+#[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+pub enum Relation {}
+impl ActiveModelBehavior for ActiveModel {}
+"#;
+        let mut entity = parse_entity_content(entity_source, "test_api", "test");
+        assert!(validate_generated_identifiers(&entity).is_ok());
+        entity.fields[1].label = Some("Custom name".into());
+        let generated = generate_code(&entity, None, None).unwrap();
+        let zh_locale = generated
+            .files
+            .iter()
+            .find(|file| file.path.ends_with("test_api.zh-CN.txt"))
+            .unwrap();
+        assert!(zh_locale.content.contains("name: \"Custom name\""));
+        assert!(zh_locale.path.contains("snippets/test/"));
+        assert!(generated
+            .files
+            .iter()
+            .all(|file| !file.content.contains("[[")));
+
+        entity.fields[1].name = "name'".into();
+        assert!(validate_generated_identifiers(&entity).is_err());
+    }
+
+    #[test]
+    fn entity_path_parts_reject_traversal_before_file_access() {
+        assert!(validate_entity_path_parts("test", "test_api").is_ok());
+        assert!(validate_entity_path_parts("../outside", "test_api").is_err());
+        assert!(validate_entity_path_parts("test", "../../Cargo").is_err());
     }
 
     #[test]
@@ -1320,7 +662,8 @@ impl ActiveModelBehavior for ActiveModel {}
     }
 
     /// 重新生成指定模块下所有实体的代码（用于模板变更后刷新生成文件）
-    /// 运行: cargo test regenerate_test_entities -- --nocapture
+    /// 运行: cargo test regenerate_test_entities -- --ignored --nocapture
+    #[ignore = "rewrites checked-in generated files"]
     #[test]
     fn regenerate_test_entities() {
         let model_base = std::path::Path::new("src/model");
