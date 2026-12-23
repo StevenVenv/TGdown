@@ -23,7 +23,7 @@
 | 大图文件很小，解码或缩放时却占用大量内存 | `tg_image_memory_mib` 控制单图解码与缩放主要缓冲区的预算，超限时报错并保留原件。 | 1024×384 的压缩样本小于 1 MiB，解码超出 1 MiB 预算。缩放时另测中间缓冲超过预算的情况。该预算不覆盖编码器、画布和 FFmpeg 的总内存。 |
 | 视频预览失败后重复生成已确认帧或遗留短片 | 分开记录主发布、短片消息 ID 和已确认帧数。只抽取剩余帧，先写临时文件，检查结果后重命名，确认后删除相应派生文件。 | 本地 FFmpeg 生成 128×96 样片，ffprobe 确认转码为 96×72。12 帧中的前 10 帧确认后模拟异常，恢复只补第 11、12 帧，主视频和预览短片没有重发。原件与处理副本仍在。 |
 | 暂停、重启或保存失败时推进了进度 | 任务写锁串行化控制与保存。发送前持久化进行中状态，收到有效回执后再保存。空群使用已初始化游标 0。 | 覆盖暂停、恢复、排队删除、失败停止调度、回执错位和持久化失败。 |
-| 下载重试配置未生效 | 只重试媒体传输阶段的特定临时 I/O 错误和 5xx RPC 错误。退避期间检查暂停。相同目录和消息 ID 共用下载锁及临时路径。 | 覆盖零次重试、达到上限、失败后成功、清除半成品、暂停，以及权限和限流错误不重试。 |
+| 下载重试配置未生效 | 顺序模式只重试特定临时 I/O 错误和 5xx RPC 错误，退避期间检查暂停。普通模式的分块读取还支持 FloodWait。相同目录和消息 ID 共用下载锁及临时路径。 | 覆盖零次重试、达到上限、失败后成功、清除半成品、暂停，以及顺序模式遇权限和限流错误不重试。 |
 
 相关实现见[下载服务](../src/service/tg/stg_download.rs)、[发布与预览](../src/service/tg/media_pipeline.rs)、[账号发布](../src/service/tg/account_publish.rs)和[任务调度](../src/service/tg/download_scheduler.rs)。
 
@@ -35,7 +35,7 @@
 
 ### 低配机器的下载行为
 
-低配示例通过 `tg_sequential_downloads: true` 启用 TG 顺序下载，旧配置未指定时沿用原有下载方式。新实现使用流按需取数，解决借用式异步闭包导致下载路由和后台任务无法通过 Rust Send 检查的问题。每块最多请求 512 KiB，写入并完成 flush 后再取下一块。慢写入用例确认不会提前取第二块，末尾不足整块的数据保留。写入失败用例确认停止拉取、移除临时文件、保留既有原件。这些测试使用模拟数据流，未测真实 Telegram 下载带宽，也未模拟主机断电。
+低配示例通过 `tg_sequential_downloads: true` 启用 TG 顺序下载，未指定时使用[有界分块下载](TELEGRAM_TRANSFERS.md#下载与恢复)。新实现使用流按需取数，解决借用式异步闭包导致下载路由和后台任务无法通过 Rust Send 检查的问题。每块最多请求 512 KiB，写入并完成 flush 后再取下一块。慢写入用例确认不会提前取第二块，末尾不足整块的数据保留。写入失败用例确认停止拉取、移除临时文件、保留既有原件。这些测试使用模拟数据流，未测真实 Telegram 下载带宽，也未模拟主机断电。
 
 ## 文件保留与手动恢复
 
@@ -85,21 +85,21 @@
 
 ~~~sh
 export LIBSQLITE3_SYS_USE_PKG_CONFIG=1
-cargo test --offline --locked --features sqlite -j 1 --lib '::tg::'
+cargo test --offline --locked -j 1 --lib '::tg::'
 for scenario in sqlite_worker_resumes_frozen_files_across_failed_cursor_commit \
   real_preview_upload_resumes_only_unconfirmed_frames \
   real_portrait_cover_uses_three_timestamps_and_rebuilds_interrupted_outputs \
   profile_monitor_snapshots profile_mysql_receipt_encoding
 do
   env environment=lowmem TGDOWN_DATABASE_URL='sqlite::memory:' TGDOWN_JWT_SECRET='offline-only' \
-    cargo test --offline --locked --features sqlite -j 1 --lib "$scenario" -- --ignored --test-threads=1 --nocapture || exit 1
+    cargo test --offline --locked -j 1 --lib "$scenario" -- --ignored --test-threads=1 --nocapture || exit 1
 done
 ~~~
 
 MySQL 集成测试会创建表、触发器并模拟写入失败。仅在 `TGDOWN_TEST_DATABASE_URL` 指向新建的专用空测试库且符合用例内的库名检查时运行。
 
 ~~~sh
-cargo test --offline --locked --features sqlite -j 1 --lib mysql_schema_initialization_and_legacy_rules_upgrade -- --ignored
+cargo test --offline --locked -j 1 --lib mysql_schema_initialization_and_legacy_rules_upgrade -- --ignored
 ~~~
 
 以下命令在 Linux 上构建并运行进程重启测试，需 Python 3 和已安装的前端依赖。测试使用独立工作目录、回环地址、临时端口和 SQLite 文件，只导入三个系统表的定义，不导入账号或定时任务。
@@ -107,7 +107,7 @@ cargo test --offline --locked --features sqlite -j 1 --lib mysql_schema_initiali
 ~~~sh
 set -e
 export LIBSQLITE3_SYS_USE_PKG_CONFIG=1
-cargo build --offline --locked --features sqlite -j 1 --bin qiluo
+cargo build --offline --locked -j 1 --bin qiluo
 out=$(mktemp -d)
 cd qiluo_vue
 export VITE_API_BASE_PATH=/api

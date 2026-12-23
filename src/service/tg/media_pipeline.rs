@@ -10,6 +10,7 @@ use crate::model::tg::args::atg_download_template::TgTemplateRules;
 use crate::model::tg::model::mtg_account::TgAccountModel;
 use crate::model::tg::model::mtg_proxy::TgProxyModel;
 use crate::service::tg::account_publish::{self as account_publish, AccountUploadItem};
+use crate::service::tg::transfer;
 use image::{imageops::FilterType, ImageFormat, ImageReader};
 use reqwest::multipart::{Form, Part};
 use serde_json::{json, Value};
@@ -735,7 +736,8 @@ fn ensure_upload_size(path: &Path, api_url: &str) -> Result<u64> {
 
 async fn file_part(path: &Path, name: &str) -> Result<Part> {
     let file = tokio::fs::File::open(path).await?;
-    let file_length = tokio::fs::metadata(path).await?.len();
+    let file_length = file.metadata().await?.len();
+    let file = transfer::ProgressReader::tracked(file, Some(file_length));
     Ok(Part::stream_with_length(
         reqwest::Body::wrap_stream(ReaderStream::new(file)),
         file_length,
@@ -942,21 +944,26 @@ async fn send_album(
 enum Publisher {
     Account,
     BotApi {
+        bot_id: i64,
         client: reqwest::Client,
         api_url: String,
         token: String,
     },
 }
 
+fn media_send_mode<'a>(item: &PreparedMedia, rules: &'a TgTemplateRules) -> &'a str {
+    match item.media_type.as_str() {
+        "video" => rules.video_send_mode.as_str(),
+        "image" => rules.image_send_mode.as_str(),
+        _ => "document",
+    }
+}
+
 fn account_upload_item(
     item: &PreparedMedia,
     rules: &crate::model::tg::args::atg_download_template::TgTemplateRules,
 ) -> AccountUploadItem {
-    let send_mode = match item.media_type.as_str() {
-        "video" => rules.video_send_mode.as_str(),
-        "image" => rules.image_send_mode.as_str(),
-        _ => "document",
-    };
+    let send_mode = media_send_mode(item, rules);
     AccountUploadItem {
         path: item.processed_path.to_string_lossy().into_owned(),
         file_name: item.file_name.clone(),
@@ -982,6 +989,7 @@ async fn publish_text(
             client,
             api_url,
             token,
+            ..
         } => send_text(client, api_url, token, chat_id, text, reply_to).await,
     }
 }
@@ -1014,7 +1022,9 @@ async fn publish_one(
             client,
             api_url,
             token,
+            bot_id,
         } => {
+            let _permit = transfer::acquire(*bot_id).await?;
             send_one(
                 client, api_url, token, chat_id, item, caption, reply_to, rules,
             )
@@ -1054,7 +1064,9 @@ async fn publish_album(
             client,
             api_url,
             token,
+            bot_id,
         } => {
+            let _permit = transfer::acquire(*bot_id).await?;
             send_album(
                 client, api_url, token, chat_id, items, caption, reply_to, rules,
             )
@@ -1365,6 +1377,7 @@ async fn publisher(task: &TgDownloadTask) -> Result<Publisher> {
         }
         let token = TgAccountModel::get_bot_token(bot_id).await?;
         Publisher::BotApi {
+            bot_id,
             client: telegram_client().await?,
             api_url: api_url.to_string(),
             token,
@@ -1570,14 +1583,11 @@ async fn publish_primary(
         .map(|(index, record)| prepared_for(media, record).map(|item| (index, item)))
         .collect::<Result<Vec<_>>>()?;
     let limit = if mode == "album" { ALBUM_ITEM_LIMIT } else { 1 };
-    // Telegram cannot mix documents with photos/videos in a single album.
-    let is_doc = |item: &PreparedMedia| match item.media_type.as_str() {
-        "image" => rules.image_send_mode != "photo",
-        "video" => rules.video_send_mode != "video",
-        _ => true,
-    };
-    for group in pending.chunk_by(|left, right| is_doc(left.1) == is_doc(right.1)) {
-        for chunk in group.chunks(limit) {
+    let groups = account_publish::compatible_album_ranges(&pending, |(_, item)| {
+        account_publish::album_class(&item.media_type, media_send_mode(item, rules))
+    });
+    for range in groups {
+        for chunk in pending[range].chunks(limit) {
             let items = chunk
                 .iter()
                 .map(|&(_, item)| item.clone())
@@ -2115,6 +2125,7 @@ mod delivery_tests {
             .unwrap();
         (
             Publisher::BotApi {
+                bot_id: -1,
                 client,
                 api_url,
                 token: "fixture-only".into(),

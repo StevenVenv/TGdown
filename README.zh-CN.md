@@ -7,6 +7,7 @@
 - [1 核 1 GiB 部署与配置](docs/TG_LOWMEM.md)
 - [运行性能和代码审查报告](docs/TG_RUNTIME_AUDIT.md)
 - [Telegram 链路审计、故障恢复和回归测试](docs/TG_FULL_AUDIT.md)
+- [Telegram 传输并发、进度与断点恢复](docs/TELEGRAM_TRANSFERS.md)
 - [前端开发与本地启动](qiluo_vue/README.zh-CN.md)
 - [前端维护指南](docs/TG_FRONTEND_GUIDE.md)
 - [前端性能与请求对照](docs/TG_FRONTEND_EXPERIENCE.md)

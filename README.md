@@ -7,6 +7,7 @@ This checkout is TGdown: a Telegram account, bot, media download, and publishing
 - [Single-core, 1 GiB deployment guide (Chinese)](docs/TG_LOWMEM.md)
 - [Runtime performance and code review (Chinese)](docs/TG_RUNTIME_AUDIT.md)
 - [Telegram workflow review, recovery and regression tests (Chinese)](docs/TG_FULL_AUDIT.md)
+- [Telegram transfer limits, progress and recovery (Chinese)](docs/TELEGRAM_TRANSFERS.md)
 - [Frontend setup](qiluo_vue/README.md)
 - [Frontend maintenance guide](docs/TG_FRONTEND_GUIDE.md)
 - [Frontend performance measurements](docs/TG_FRONTEND_EXPERIENCE.md)

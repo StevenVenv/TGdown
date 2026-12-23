@@ -33,7 +33,7 @@ workers:
 | `tg_image_memory_mib` | 图片转换、统一封面和竖屏拼图时的单图解码和缩放预算，单位 MiB。超过预算会报错，保留原件。原件复制不需解码。 |
 | `tg_ffmpeg_threads` | 为每个 FFmpeg 输入解码、简单滤镜和输出编码分别指定线程数，覆盖主视频、截图、预览。不是整个进程的线程总数或内存上限。 |
 | `tg_ffmpeg_low_priority` | 低配模板启用，省略时为 `false`。在 Linux 上通过 `/usr/bin/nice -n 10` 调低 FFmpeg 子进程的 CPU 优先级；其他平台或该文件缺失时直接调用 FFmpeg。 |
-| `tg_sequential_downloads` | 低配模板启用，省略时为 `false`。任务和手动下载都按 512 KiB 请求媒体分块，等待当前块写入完成再取下一块。磁盘慢时避免待写分块积压，网络延迟高时下载速度可能下降。 |
+| `tg_sequential_downloads` | 低配模板启用，省略时为 `false`。任务和手动下载都按 512 KiB 请求媒体分块，等待当前块写入完成再取下一块。每个任务同时下载一个文件，失败后从头读取。关闭此项后使用[分块续传](TELEGRAM_TRANSFERS.md)。 |
 
 七个 `tg_*` 字段都可以省略。前五个为正整数，最后两个为布尔值。省略并发上限和线程数时沿用旧行为，由系统调度并发，FFmpeg 自动选线程。一个长任务可能让后续任务排队，实际监听间隔也可能超过 15 秒。手动扫描、单文件下载接口以及其他进程不受此任务上限约束。
 
@@ -51,7 +51,7 @@ workers:
 
 [config/lowmem.yaml](../config/lowmem.yaml) 和现有配置二选一。加载器读取当前工作目录下的 `config/<environment>.yaml`，用 Tera 渲染后解析 YAML；不会把两个文件自动合并。环境变量名 `environment` 是小写，未指定时加载 `development`。
 
-1. 在与目标系统和架构兼容的构建机编译。MySQL 用 `cargo build --release --locked`；SQLite 需按[SQLite 部署](#sqlite-部署)开启对应驱动。在 `qiluo_vue` 按[前端维护指南](TG_FRONTEND_GUIDE.md)运行 `pnpm build:pro`。复制编译完成的 `qiluo` 和前端产物，生产机不用运行 Vite、Node 或 Cargo。
+1. 在与目标系统和架构兼容的构建机编译。默认使用本地 SQLite，依赖和构建命令见[SQLite 部署](#sqlite-部署)。在 `qiluo_vue` 按[前端维护指南](TG_FRONTEND_GUIDE.md)运行 `pnpm build:pro`。复制编译完成的 `qiluo` 和前端产物，生产机不用运行 Vite、Node 或 Cargo。
 2. 用包含 `config/`、`data/` 和二进制的目录作为工作目录。复制所选配置和 `config/regexes.yaml`，保留现有会话、媒体目录以及数据库备份。需要视频处理时准备带 libx264 的 FFmpeg 和 ffprobe。使用容器时也要挂载配置及数据，检查容器内可执行文件、运行库和目录权限。
 3. 通过服务管理器向进程传入 `TGDOWN_DATABASE_URL`（完整的、已初始化的业务库连接 URI）和 `TGDOWN_JWT_SECRET`（沿用当前服务的签名密钥）。两者都必须提供非空值。核对角色 ID、验证码、雪花 ID 节点、访问域名和上传限制。示例启用验证码，管理员角色为 1，邮件为模拟发送；需要真实邮件时沿用 SMTP 设置。
 4. 示例监听 `127.0.0.1:5001`，适用于同机反向代理。按实际拓扑核对监听地址、TLS、跨域及 API 路径；不同容器间不能用这个回环地址互访。以下命令假定前两项环境变量已由运行环境注入：
@@ -72,11 +72,11 @@ environment=lowmem TOKIO_WORKER_THREADS=1 ./qiluo
 
 ## SQLite 部署
 
-[默认构建](../Cargo.toml)没有启用业务库的 SQLite 驱动。Linux 构建机需准备 `pkg-config` 和 SQLite 开发库，使用系统 SQLite，避免与 Telegram 会话依赖内置的 SQLite 产生重复链接符号。目标机也要有兼容的运行库。
+[默认构建](../Cargo.toml)已启用业务库的 SQLite 驱动。Linux 构建机需准备 `pkg-config` 和 SQLite 开发库，使用系统 SQLite，避免与 Telegram 会话依赖内置的 SQLite 产生重复链接符号。目标机也要有兼容的运行库。
 
 ~~~sh
 pkg-config --modversion sqlite3
-LIBSQLITE3_SYS_USE_PKG_CONFIG=1 cargo build --release --locked --features sqlite --bin qiluo
+LIBSQLITE3_SYS_USE_PKG_CONFIG=1 cargo build --release --locked --bin qiluo
 ~~~
 
 沿用已有数据库 URI、工作目录及权限，确认相对路径指向原文件。备份使用 SQLite 在线备份，或停止写入后做一致性备份。切换时只运行一个实例。可先在构建机按[SQLite 重启验证](TG_FULL_AUDIT.md#复测方法)使用临时库检查任务恢复。SQLite 每次更新回执仍写整份快照；优先限制初次回溯，持续关注历史条数和磁盘写入延迟。无需在同一台机器上再启动 MySQL。

@@ -82,7 +82,7 @@ function harness(overrides = {}, query = {}) {
         ElMessageBox: { confirm: overrides.confirm || (async () => undefined) }
       }
     if (id.startsWith('@/api/')) return api
-    if (id.startsWith('@/components/')) return {}
+    if (id.startsWith('@/components/') || id === './components/TransferProgress.vue') return {}
     throw new Error('Unexpected import ' + id)
   }
   vm.runInNewContext(

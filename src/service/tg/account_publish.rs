@@ -6,16 +6,57 @@
 use crate::common::error::{Error, Result};
 use crate::model::tg::model::mtg_account::TgAccountModel;
 use crate::service::tg::login_pool;
+use crate::service::tg::transfer::{
+    acquire, current_scope, ProgressReader, TransferDirection, TransferScope,
+};
 use grammers_client::media::{InputMedia, InputVideo, Uploaded};
 use grammers_client::message::InputMessage;
 use grammers_session::types::{PeerId, PeerKind, PeerRef};
 use serde_json::Value;
+use std::ops::Range;
 use std::path::Path;
 use std::time::Duration;
 use tokio::fs::File;
 use tokio::process::Command;
 
 const ALBUM_LIMIT: usize = 10;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum AlbumClass {
+    Visual,
+    Document,
+}
+
+pub(super) fn album_class(media_type: &str, send_mode: &str) -> AlbumClass {
+    if matches!(
+        (media_type, send_mode),
+        ("image", "photo") | ("video", "video")
+    ) {
+        AlbumClass::Visual
+    } else {
+        AlbumClass::Document
+    }
+}
+
+/// Preserve source order while separating incompatible Telegram album types.
+pub(super) fn compatible_album_ranges<T>(
+    items: &[T],
+    class: impl Fn(&T) -> AlbumClass,
+) -> Vec<Range<usize>> {
+    let mut ranges = Vec::new();
+    let mut start = 0;
+    while start < items.len() {
+        let current_class = class(&items[start]);
+        let mut end = start + 1;
+        while end < items.len() && end - start < ALBUM_LIMIT && class(&items[end]) == current_class
+        {
+            end += 1;
+        }
+        ranges.push(start..end);
+        start = end;
+    }
+    ranges
+}
 
 #[derive(Debug, Clone)]
 pub struct AccountUploadItem {
@@ -26,6 +67,14 @@ pub struct AccountUploadItem {
     pub caption: String,
     /// photo, video, or document
     pub send_mode: String,
+}
+
+fn effective_send_mode<'a>(item: &'a AccountUploadItem, default_mode: &'a str) -> &'a str {
+    if item.send_mode.trim().is_empty() {
+        default_mode
+    } else {
+        item.send_mode.as_str()
+    }
 }
 
 fn account_error(error: impl std::fmt::Display) -> Error {
@@ -100,16 +149,23 @@ fn input_media(media: InputMedia, caption: &str, reply_to: Option<i32>) -> Input
 async fn upload_item_file(
     client: &grammers_client::Client,
     item: &AccountUploadItem,
-) -> Result<Uploaded> {
+) -> Result<(Uploaded, Option<TransferScope>)> {
     let path = Path::new(&item.path);
-    let mut file = File::open(path).await.map_err(account_error)?;
+    let file = File::open(path).await.map_err(account_error)?;
     let size = file.metadata().await.map_err(account_error)?.len() as usize;
+    let scope = current_scope(TransferDirection::Upload, Some(size as u64));
+    if let Some(scope) = &scope {
+        scope.start();
+    }
+    let mut file = ProgressReader::new(file, scope.as_ref().map(TransferScope::handle));
     // `upload_file` uses the processed path's basename. The template's rendered
     // name is the user-facing Telegram filename, so pass it explicitly.
-    client
+    let uploaded = client
         .upload_stream(&mut file, size, item.file_name.clone())
         .await
-        .map_err(account_error)
+        .map_err(account_error)?;
+    // The caller owns the scope until Telegram confirms the message or album.
+    Ok((uploaded, scope))
 }
 
 fn video_mime_type(file_name: &str) -> &'static str {
@@ -191,13 +247,9 @@ async fn upload_input_media(
     caption: &str,
     reply_to: Option<i32>,
     send_mode: &str,
-) -> Result<InputMedia> {
-    let send_mode = if item.send_mode.trim().is_empty() {
-        send_mode
-    } else {
-        item.send_mode.as_str()
-    };
-    let uploaded = upload_item_file(client, item).await?;
+) -> Result<(InputMedia, Option<TransferScope>)> {
+    let send_mode = effective_send_mode(item, send_mode);
+    let (uploaded, scope) = upload_item_file(client, item).await?;
     let media = if item.media_type == "image" && send_mode == "photo" {
         InputMedia::new().photo(uploaded)
     } else if item.media_type == "video" && send_mode == "video" {
@@ -216,7 +268,7 @@ async fn upload_input_media(
             .caption(caption.to_string())
             .document(uploaded)
     };
-    Ok(input_media(media, caption, reply_to))
+    Ok((input_media(media, caption, reply_to), scope))
 }
 
 async fn upload_video_thumbnail(
@@ -294,14 +346,11 @@ pub async fn send_account_one(
     reply_to: Option<i32>,
     send_mode: &str,
 ) -> Result<i32> {
+    let _permit = acquire(account_id).await?;
     let client = authorized_client(account_id).await?;
     let peer = resolve_target(&client, chat_id, chat_type).await?;
-    let send_mode = if item.send_mode.trim().is_empty() {
-        send_mode
-    } else {
-        item.send_mode.as_str()
-    };
-    let uploaded = upload_item_file(&client, item).await?;
+    let send_mode = effective_send_mode(item, send_mode);
+    let (uploaded, _scope) = upload_item_file(&client, item).await?;
     let message = if item.media_type == "image" && send_mode == "photo" {
         client
             .send_message(
@@ -346,7 +395,7 @@ pub async fn send_account_one(
     Ok(message.id())
 }
 
-pub async fn send_account_album(
+pub(super) async fn send_account_album(
     account_id: i64,
     chat_id: &str,
     chat_type: &str,
@@ -361,17 +410,31 @@ pub async fn send_account_album(
     if items.len() > ALBUM_LIMIT {
         return Err(Error::bad_request("单次 Telegram 相册最多发送 10 个媒体"));
     }
+    if compatible_album_ranges(items, |item| {
+        album_class(&item.media_type, effective_send_mode(item, send_mode))
+    })
+    .len()
+        != 1
+    {
+        return Err(Error::bad_request("相册包含不兼容的媒体发送类型"));
+    }
+    let _permit = acquire(account_id).await?;
     let client = authorized_client(account_id).await?;
     let peer = resolve_target(&client, chat_id, chat_type).await?;
     let mut medias = Vec::with_capacity(items.len());
+    let mut scopes = Vec::with_capacity(items.len());
     for (index, item) in items.iter().enumerate() {
         let item_caption = if index == 0 { caption } else { "" };
-        medias.push(upload_input_media(&client, item, item_caption, reply_to, send_mode).await?);
+        let (media, scope) =
+            upload_input_media(&client, item, item_caption, reply_to, send_mode).await?;
+        medias.push(media);
+        scopes.push(scope);
     }
     let sent = client
         .send_album(peer, medias)
         .await
         .map_err(account_error)?;
+    drop(scopes);
     checked_receipts(
         items.len(),
         sent.into_iter().map(|message| message.map(|m| m.id())),
@@ -427,6 +490,34 @@ pub async fn forward_account_messages(
 
 #[cfg(test)]
 mod tests {
+    use super::{album_class, compatible_album_ranges};
+
+    #[test]
+    fn albums_separate_documents_from_photos_and_videos_without_reordering() {
+        let items = [
+            ("image", "photo"),
+            ("video", "video"),
+            ("image", "document"),
+            ("file", "document"),
+            ("image", "photo"),
+        ];
+        let ranges = compatible_album_ranges(&items, |(kind, mode)| album_class(kind, mode));
+        assert_eq!(ranges, vec![0..2, 2..4, 4..5]);
+    }
+
+    #[test]
+    fn albums_limit_ten_members_and_allow_empty_input() {
+        let items = vec![("image", "photo"); 21];
+        assert_eq!(
+            compatible_album_ranges(&items, |(kind, mode)| album_class(kind, mode)),
+            vec![0..10, 10..20, 20..21]
+        );
+        assert!(
+            compatible_album_ranges::<(&str, &str)>(&[], |(kind, mode)| album_class(kind, mode))
+                .is_empty()
+        );
+    }
+
     #[test]
     fn receipts_require_exact_positive_distinct_ids_in_every_position() {
         use super::checked_receipts;

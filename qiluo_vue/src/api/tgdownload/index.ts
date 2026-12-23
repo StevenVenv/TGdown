@@ -40,6 +40,15 @@ export interface TgMediaQuery {
   reverse?: boolean
 }
 
+export interface TgTransferProgress {
+  phase: 'queued' | 'downloading' | 'uploading' | 'idle'
+  active_files: number
+  transferred_bytes: number
+  total_bytes?: number | null
+  bytes_per_second: number
+  eta_seconds?: number | null
+}
+
 export interface TgDownloadTask {
   task_id: string
   account_id: string
@@ -61,6 +70,7 @@ export interface TgDownloadTask {
   deduplicated_count?: number
   current_message_id?: number | null
   current_file_name?: string | null
+  transfer_progress?: TgTransferProgress | null
 }
 
 export type TgDownloadRecordStatus =

@@ -10,11 +10,14 @@ use crate::service::tg::download_scheduler::{DownloadScheduler, Reservation};
 use crate::service::tg::login_pool;
 use crate::service::tg::media_pipeline;
 use crate::service::tg::media_pipeline::{needs_preview, needs_primary, needs_processing, Journal};
+use crate::service::tg::transfer::{self, TransferDirection, TransferScope};
+use futures::{stream::FuturesUnordered, StreamExt};
 use grammers_client::media::Media;
 use grammers_mtsender::InvocationError;
 use grammers_session::types::{PeerId, PeerKind};
 use once_cell::sync::Lazy;
 use std::collections::{HashMap, HashSet};
+use std::future::Future;
 use std::path::PathBuf;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -192,7 +195,9 @@ static TASK_SCHEDULER: Lazy<Arc<DownloadScheduler>> =
     Lazy::new(|| DownloadScheduler::new(crate::config::APPCOFIG.workers.tg_max_concurrent_tasks));
 
 fn schedule_task(task_id: i64) {
-    TASK_SCHEDULER.schedule(task_id, run_task_once);
+    TASK_SCHEDULER.schedule(task_id, |id, reservation| {
+        transfer::in_task(id, run_task_once(id, reservation))
+    });
 }
 
 static MEDIA_DOWNLOAD_LOCKS: Lazy<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> =
@@ -213,10 +218,13 @@ fn should_schedule_task(status: &str, monitor: bool) -> bool {
     status == "pending" || (monitor && status == "monitoring")
 }
 
-fn download_temporary_path(path: &std::path::Path, message_id: i32, process_id: u32) -> PathBuf {
+fn download_temporary_path(path: &std::path::Path, message_id: i32, sequential: bool) -> PathBuf {
     // The public name can change for a manual download of this same message.
     // All such requests share one lock and a reserved, short temporary name.
-    path.with_file_name(format!(".tgdown-download-{message_id}-{process_id}.part"))
+    // Keep resumable files stable across restarts. A sequential retry truncates
+    // its output, so it must never overwrite bytes covered by a checkpoint.
+    let mode = if sequential { "sequential" } else { "chunks" };
+    path.with_file_name(format!(".tgdown-download-{message_id}-{mode}.part"))
 }
 
 fn restored_task_status<'a>(status: &'a str, publish_mode: &str) -> &'a str {
@@ -1080,18 +1088,24 @@ async fn download_to_temp(
     client: &grammers_client::Client,
     media: &Media,
     tmp: &std::path::Path,
+    progress: Option<transfer::ProgressHandle>,
 ) -> std::result::Result<(), InvocationError> {
-    if !crate::config::APPCOFIG.workers.tg_sequential_downloads {
-        return client.download_media(media, tmp).await;
-    }
+    use futures::TryStreamExt;
     // grammers 0.12's concurrent downloader queues completed chunks without
     // a bound. A slow disk should slow the producer instead of filling RAM.
     let download = client.iter_download(media).chunk_size(512 * 1024);
     let chunks = futures::stream::try_unfold(download, |mut download| async move {
         Ok(download.next().await?.map(|chunk| (chunk, download)))
     });
-    let file = tokio::fs::File::create(tmp).await?;
-    write_media_chunks(file, chunks).await
+    let mut file = tokio::fs::File::create(tmp).await?;
+    let chunks = chunks.inspect_ok(|chunk| {
+        if let Some(handle) = &progress {
+            handle.add(chunk.len() as u64);
+        }
+    });
+    write_media_chunks(&mut file, chunks).await?;
+    file.sync_all().await?;
+    Ok(())
 }
 
 fn transient_transfer_error(error: &InvocationError) -> bool {
@@ -1260,27 +1274,47 @@ async fn download_impl(
         .await
         .map_err(|e| Error::Message(format!("创建下载目录失败: {e}")))?;
     let path = dir.join(source_file_name(arg.message_id, name));
-    let tmp = download_temporary_path(&path, arg.message_id, std::process::id());
+    let sequential = crate::config::APPCOFIG.workers.tg_sequential_downloads;
+    let tmp = download_temporary_path(&path, arg.message_id, sequential);
     let download_lock = media_download_lock(&tmp).await;
     let _download_guard = download_lock.lock().await;
     if !file_complete(&path, size) {
-        if tmp.exists() {
-            std::fs::remove_file(&tmp)
-                .map_err(|e| Error::Message(format!("清理未完成下载文件失败: {e}")))?;
+        let scope = transfer::current_scope(TransferDirection::Download, size);
+        let _permit = transfer::acquire(arg.account_id).await?;
+        if let Some(task) = task {
+            if !is_running(task.task_id).await {
+                return Ok(None);
+            }
         }
-        if !transfer_media(task, &tmp, || download_to_temp(&client, &media, &tmp)).await? {
-            return Ok(None);
+        if let Some(scope) = &scope {
+            scope.start();
+        }
+        let progress = scope.as_ref().map(TransferScope::handle);
+        if sequential {
+            if !transfer_media(task, &tmp, || {
+                if let Some(handle) = &progress {
+                    handle.reset();
+                }
+                download_to_temp(&client, &media, &tmp, progress.clone())
+            })
+            .await?
+            {
+                return Ok(None);
+            }
+        } else {
+            let retries = task.map_or(0, |task| task.rules.retry_limit);
+            transfer::download_media(&client, &media, &tmp, progress, retries).await?;
         }
         if !file_complete(&tmp, size) {
-            let _ = std::fs::remove_file(&tmp);
+            let _ = tokio::fs::remove_file(&tmp).await;
             return Err(Error::Message(
                 "下载文件缺失或长度与 Telegram 不符，已保留旧文件".into(),
             ));
         }
-        if let Err(error) = std::fs::rename(&tmp, &path) {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(Error::Message(format!("保存媒体失败: {error}")));
-        }
+        tokio::fs::rename(&tmp, &path)
+            .await
+            .map_err(|error| Error::Message(format!("保存媒体失败: {error}")))?;
+        transfer::finish_download(&tmp).await;
     }
     Ok(Some(TgMediaItem {
         message_id: message.id(),
@@ -1303,6 +1337,9 @@ pub async fn list_tasks() -> impl IntoResponse {
         .values()
         .map(|state| state.task.clone())
         .collect::<Vec<_>>();
+    for task in &mut tasks {
+        task.transfer_progress = transfer::progress(task.task_id);
+    }
     tasks.sort_by(|left, right| right.created_at.cmp(&left.created_at));
     ApiResponse::ok(TgDownloadTaskList { list: tasks })
 }
@@ -1488,6 +1525,7 @@ async fn create_task_impl(arg: TgDownloadTaskCreate) -> Result<TgDownloadTask> {
         error: None,
         current_message_id: None,
         current_file_name: None,
+        transfer_progress: None,
         created_at: chrono::Local::now().to_rfc3339(),
     };
     let task_id = task.task_id;
@@ -1607,7 +1645,10 @@ pub async fn task_detail(VQuery(arg): VQuery<TgDownloadTaskId>) -> impl IntoResp
         .await
         .get(&arg.task_id)
         .map(|state| TgDownloadTaskDetail {
-            task: state.task.clone(),
+            task: TgDownloadTask {
+                transfer_progress: transfer::progress(arg.task_id),
+                ..state.task.clone()
+            },
             records: state.records.clone(),
         })
         .ok_or_else(|| Error::not_found("下载任务不存在"));
@@ -1722,6 +1763,154 @@ fn stage_downloads(
     Ok(positions)
 }
 
+fn refresh_current_download(state: &mut DownloadTaskState) {
+    let active = state
+        .records
+        .iter()
+        .rev()
+        .find(|record| record.status == "downloading");
+    state.task.current_message_id = active.map(|record| record.message_id);
+    state.task.current_file_name = active.map(|record| record.original_file_name.clone());
+}
+
+/// Keep in-flight operations alive after the first failure. Their completed
+/// files and checkpoints must be recorded before the task can pause or retry.
+async fn run_bounded_operations<T, Check, CheckFuture, Run, RunFuture>(
+    items: Vec<T>,
+    concurrency: usize,
+    mut accepts_work: Check,
+    mut run: Run,
+) -> Result<()>
+where
+    Check: FnMut() -> CheckFuture,
+    CheckFuture: Future<Output = Result<bool>>,
+    Run: FnMut(T) -> RunFuture,
+    RunFuture: Future<Output = Result<()>>,
+{
+    let mut items = items.into_iter();
+    let mut active = FuturesUnordered::new();
+    let mut exhausted = false;
+    let mut first_error = None;
+    loop {
+        while !exhausted && first_error.is_none() && active.len() < concurrency.max(1) {
+            match accepts_work().await {
+                Ok(true) => {}
+                Ok(false) => {
+                    exhausted = true;
+                    break;
+                }
+                Err(error) => {
+                    first_error = Some(error);
+                    break;
+                }
+            }
+            let Some(item) = items.next() else {
+                exhausted = true;
+                break;
+            };
+            active.push(run(item));
+        }
+        let Some(result) = active.next().await else {
+            break;
+        };
+        if let Err(error) = result {
+            if first_error.is_none() {
+                first_error = Some(error);
+            }
+        }
+    }
+    first_error.map_or(Ok(()), Err)
+}
+
+async fn download_task_item(
+    task: &TgDownloadTask,
+    base: &std::path::Path,
+    position: usize,
+) -> Result<()> {
+    let task_id = task.task_id;
+    let expected = {
+        let mut tasks = DOWNLOAD_TASKS.lock().await;
+        let state = tasks
+            .get_mut(&task_id)
+            .ok_or_else(|| Error::not_found("下载任务不存在"))?;
+        if state.pause_requested {
+            return Ok(());
+        }
+        let record = &mut Arc::make_mut(&mut state.records)[position];
+        record.status = "downloading".into();
+        record.error = None;
+        state.task.current_message_id = Some(record.message_id);
+        state.task.current_file_name = Some(record.original_file_name.clone());
+        record.clone()
+    };
+    let output_path = record_path(base, &expected);
+    if file_complete(&output_path, expected.size) {
+        {
+            let mut tasks = DOWNLOAD_TASKS.lock().await;
+            if let Some(state) = tasks.get_mut(&task_id) {
+                if let Some(record) = Arc::make_mut(&mut state.records).get_mut(position) {
+                    record.status = "skipped".into();
+                    record.deduplicated = true;
+                    record.size = output_path.metadata().ok().map(|metadata| metadata.len());
+                    record.local_path = Some(output_path.to_string_lossy().into_owned());
+                }
+                state.task.deduplicated_count += 1;
+                refresh_current_download(state);
+            }
+        }
+        persist_task(task_id).await?;
+        return Ok(());
+    }
+    let download_result = download_impl(
+        TgMediaDownload {
+            account_id: task.account_id,
+            peer_id: task.peer_id,
+            chat_type: task.chat_type.clone(),
+            message_id: expected.message_id,
+            // Use the frozen record name, independent of the API's optional rename.
+            file_name: None,
+            order: Some(task.order.clone()),
+            reverse: None,
+        },
+        Some((task, &expected)),
+    )
+    .await;
+    {
+        let mut tasks = DOWNLOAD_TASKS.lock().await;
+        if let Some(state) = tasks.get_mut(&task_id) {
+            if let Some(record) = Arc::make_mut(&mut state.records).get_mut(position) {
+                match &download_result {
+                    Ok(Some(result)) => {
+                        record.status = "downloaded".into();
+                        record.source_media = result.source_media;
+                        record.local_path = Some(result.file_name.clone());
+                        record.file_name = PathBuf::from(&result.file_name)
+                            .file_name()
+                            .map(|name| name.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| result.file_name.clone());
+                        record.size = std::fs::metadata(&result.file_name)
+                            .ok()
+                            .map(|metadata| metadata.len())
+                            .or(result.size);
+                    }
+                    Ok(None) => record.status = "pending".into(),
+                    Err(error) => {
+                        record.status = "failed".into();
+                        record.error = Some(error.to_string());
+                    }
+                }
+            }
+            refresh_current_download(state);
+            if matches!(download_result, Ok(Some(_))) {
+                state.task.downloaded_count += 1;
+            }
+        }
+    }
+    persist_task(task_id).await?;
+    download_result?;
+    Ok(())
+}
+
 async fn run_task_once(task_id: i64, reservation: Reservation) {
     let (task, pending_scan_through, after_message_id, seed_monitor_cursor, was_monitoring) = {
         let Ok(_guard) = lock_task(task_id).await else {
@@ -1811,89 +2000,18 @@ async fn run_task_once(task_id: i64, reservation: Reservation) {
         };
         let owner = cleanup_enabled(&task.rules).then_some(task_id);
         let base = source_directory(task.account_id, task.peer_id, owner);
-        for position in positions {
-            let expected = {
-                let mut tasks = DOWNLOAD_TASKS.lock().await;
-                let state = tasks
-                    .get_mut(&task_id)
-                    .ok_or_else(|| Error::not_found("下载任务不存在"))?;
-                if state.pause_requested {
-                    break;
-                }
-                let record = &mut Arc::make_mut(&mut state.records)[position];
-                record.status = "downloading".into();
-                record.error = None;
-                state.task.current_message_id = Some(record.message_id);
-                state.task.current_file_name = Some(record.original_file_name.clone());
-                record.clone()
-            };
-            let output_path = record_path(&base, &expected);
-            if file_complete(&output_path, expected.size) {
-                {
-                    let mut tasks = DOWNLOAD_TASKS.lock().await;
-                    if let Some(state) = tasks.get_mut(&task_id) {
-                        if let Some(record) = Arc::make_mut(&mut state.records).get_mut(position) {
-                            record.status = "skipped".into();
-                            record.deduplicated = true;
-                            record.size =
-                                output_path.metadata().ok().map(|metadata| metadata.len());
-                            record.local_path = Some(output_path.to_string_lossy().into_owned());
-                        }
-                        state.task.deduplicated_count += 1;
-                    }
-                }
-                persist_task(task_id).await?;
-                continue;
-            }
-            let download_result = download_impl(
-                TgMediaDownload {
-                    account_id: task.account_id,
-                    peer_id: task.peer_id,
-                    chat_type: task.chat_type.clone(),
-                    message_id: expected.message_id,
-                    // Use the frozen record name, independent of the API's optional rename.
-                    file_name: None,
-                    order: Some(task.order.clone()),
-                    reverse: None,
-                },
-                Some((&task, &expected)),
-            )
-            .await;
-            {
-                let mut tasks = DOWNLOAD_TASKS.lock().await;
-                if let Some(state) = tasks.get_mut(&task_id) {
-                    if let Some(record) = Arc::make_mut(&mut state.records).get_mut(position) {
-                        match &download_result {
-                            Ok(Some(result)) => {
-                                record.status = "downloaded".into();
-                                record.source_media = result.source_media;
-                                record.local_path = Some(result.file_name.clone());
-                                record.file_name = PathBuf::from(&result.file_name)
-                                    .file_name()
-                                    .map(|name| name.to_string_lossy().into_owned())
-                                    .unwrap_or_else(|| result.file_name.clone());
-                                record.size = std::fs::metadata(&result.file_name)
-                                    .ok()
-                                    .map(|metadata| metadata.len())
-                                    .or(result.size);
-                            }
-                            Ok(None) => record.status = "pending".into(),
-                            Err(error) => {
-                                record.status = "failed".into();
-                                record.error = Some(error.to_string());
-                            }
-                        }
-                    }
-                    if matches!(download_result, Ok(Some(_))) {
-                        state.task.downloaded_count += 1;
-                    }
-                }
-            }
-            persist_task(task_id).await?;
-            if download_result?.is_none() {
-                break;
-            }
-        }
+        let concurrency = if crate::config::APPCOFIG.workers.tg_sequential_downloads {
+            1
+        } else {
+            transfer::download_concurrency()
+        };
+        run_bounded_operations(
+            positions,
+            concurrency,
+            || async { Ok(is_running(task_id).await) },
+            |position| download_task_item(&task, &base, position),
+        )
+        .await?;
         publish_pending(&task).await?;
         Ok::<Option<i32>, Error>(scanned_through_message_id)
     }
@@ -2046,6 +2164,100 @@ pub(super) mod tests {
     use grammers_session::types::PeerId;
     use std::sync::Arc;
 
+    use super::run_bounded_operations;
+    use crate::common::error::Error;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn bounded_downloads_limit_concurrency_and_finish_every_file() {
+        let active = AtomicUsize::new(0);
+        let maximum = AtomicUsize::new(0);
+        let completed = AtomicUsize::new(0);
+        run_bounded_operations(
+            vec![0, 1, 2, 3, 4],
+            2,
+            || async { Ok(true) },
+            |index| {
+                let active = &active;
+                let maximum = &maximum;
+                let completed = &completed;
+                async move {
+                    let current = active.fetch_add(1, Ordering::SeqCst) + 1;
+                    maximum.fetch_max(current, Ordering::SeqCst);
+                    tokio::time::sleep(Duration::from_millis(5 + index)).await;
+                    active.fetch_sub(1, Ordering::SeqCst);
+                    completed.fetch_add(1, Ordering::SeqCst);
+                    Ok(())
+                }
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(maximum.load(Ordering::SeqCst), 2);
+        assert_eq!(active.load(Ordering::SeqCst), 0);
+        assert_eq!(completed.load(Ordering::SeqCst), 5);
+    }
+
+    #[tokio::test]
+    async fn failed_download_stops_admission_and_drains_active_work() {
+        let started = AtomicUsize::new(0);
+        let completed = AtomicUsize::new(0);
+        let result = run_bounded_operations(
+            vec![0, 1, 2, 3],
+            2,
+            || async { Ok(true) },
+            |index| {
+                let started = &started;
+                let completed = &completed;
+                async move {
+                    started.fetch_add(1, Ordering::SeqCst);
+                    tokio::time::sleep(Duration::from_millis(if index == 0 { 5 } else { 20 }))
+                        .await;
+                    completed.fetch_add(1, Ordering::SeqCst);
+                    if index == 0 {
+                        Err(Error::Message("simulated transfer failure".into()))
+                    } else {
+                        Ok(())
+                    }
+                }
+            },
+        )
+        .await;
+        assert!(result.is_err());
+        assert_eq!(started.load(Ordering::SeqCst), 2);
+        assert_eq!(completed.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn pause_stops_new_downloads_and_waits_for_active_files() {
+        let accepting = AtomicBool::new(true);
+        let started = AtomicUsize::new(0);
+        let completed = AtomicUsize::new(0);
+        run_bounded_operations(
+            vec![0, 1, 2, 3],
+            2,
+            || async { Ok(accepting.load(Ordering::SeqCst)) },
+            |index| {
+                let accepting = &accepting;
+                let started = &started;
+                let completed = &completed;
+                async move {
+                    started.fetch_add(1, Ordering::SeqCst);
+                    tokio::time::sleep(Duration::from_millis(if index == 0 { 5 } else { 20 }))
+                        .await;
+                    accepting.store(false, Ordering::SeqCst);
+                    completed.fetch_add(1, Ordering::SeqCst);
+                    Ok(())
+                }
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(started.load(Ordering::SeqCst), 2);
+        assert_eq!(completed.load(Ordering::SeqCst), 2);
+    }
+
     fn scan(order: Option<&str>, reverse: Option<bool>) -> TgMediaScan {
         TgMediaScan {
             account_id: 1,
@@ -2110,23 +2322,23 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn media_download_part_path_is_scoped_per_message_and_process() {
+    fn media_download_part_path_is_stable_per_message_and_mode() {
         let target = std::path::Path::new("media/55-video.mp4");
         assert_eq!(
-            download_temporary_path(target, 55, 100),
-            std::path::PathBuf::from("media/.tgdown-download-55-100.part")
+            download_temporary_path(target, 55, false),
+            std::path::PathBuf::from("media/.tgdown-download-55-chunks.part")
         );
         assert_eq!(
-            download_temporary_path(target, 55, 100),
-            download_temporary_path(std::path::Path::new("media/55-renamed.mov"), 55, 100)
+            download_temporary_path(target, 55, false),
+            download_temporary_path(std::path::Path::new("media/55-renamed.mov"), 55, false)
         );
         assert_ne!(
-            download_temporary_path(target, 55, 100),
-            download_temporary_path(target, 56, 100)
+            download_temporary_path(target, 55, false),
+            download_temporary_path(target, 56, false)
         );
         assert_ne!(
-            download_temporary_path(target, 55, 100),
-            download_temporary_path(target, 55, 101)
+            download_temporary_path(target, 55, false),
+            download_temporary_path(target, 55, true)
         );
     }
 
@@ -2300,6 +2512,7 @@ pub(super) mod tests {
             error: None,
             current_message_id: None,
             current_file_name: None,
+            transfer_progress: None,
             created_at: "now".into(),
         }
     }
@@ -2449,6 +2662,7 @@ pub(super) mod tests {
             error: None,
             current_message_id: None,
             current_file_name: None,
+            transfer_progress: None,
             created_at: "now".into(),
         };
         let make_item = |media_type: &str, caption: &str| TgMediaItem {
@@ -2731,7 +2945,7 @@ pub(super) mod tests {
         ));
         tokio::fs::create_dir(&dir).await.unwrap();
         let path = dir.join("media.mp4");
-        let tmp = super::download_temporary_path(&path, 7, std::process::id());
+        let tmp = super::download_temporary_path(&path, 7, true);
         tokio::fs::write(&path, b"original").await.unwrap();
         let requested = std::cell::Cell::new(0);
         let result = super::transfer_media(None, &tmp, || async {

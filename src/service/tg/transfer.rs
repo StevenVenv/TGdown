@@ -1,0 +1,917 @@
+//! Transfer budgets, byte progress and recoverable file downloads.
+
+use crate::common::error::{Error, Result};
+use crate::model::tg::args::atg_download::TgTransferProgress;
+use futures::{stream, StreamExt};
+use grammers_client::{media::Downloadable, Client};
+use grammers_mtsender::InvocationError;
+use once_cell::sync::Lazy;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::future::Future;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::{
+    atomic::{AtomicBool, AtomicU64, Ordering},
+    Arc, Mutex, Weak,
+};
+use std::task::{Context, Poll};
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncRead, AsyncSeekExt, AsyncWriteExt, ReadBuf};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+
+const CHUNK_SIZE: usize = 512 * 1024;
+const CHUNK_WORKERS: usize = 4;
+const CHECKPOINT_INTERVAL: usize = 8;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransferDirection {
+    Download,
+    Upload,
+}
+
+fn configured_limit(key: &str, default: usize, maximum: usize) -> usize {
+    std::env::var(key)
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .filter(|value| (1..=maximum).contains(value))
+        .unwrap_or(default)
+}
+
+pub fn download_concurrency() -> usize {
+    configured_limit("TGDOWN_DOWNLOAD_CONCURRENCY", 2, 8)
+}
+
+struct TransferBudget {
+    global: Arc<Semaphore>,
+    per_account_limit: usize,
+    accounts: Mutex<HashMap<i64, Weak<Semaphore>>>,
+}
+
+impl TransferBudget {
+    fn new(global: usize, per_account: usize) -> Self {
+        Self {
+            global: Arc::new(Semaphore::new(global)),
+            per_account_limit: per_account.min(global),
+            accounts: Mutex::new(HashMap::new()),
+        }
+    }
+
+    async fn acquire(&self, account_id: i64) -> Result<TransferPermit> {
+        let account = {
+            let mut accounts = self
+                .accounts
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            accounts.retain(|_, value| value.strong_count() > 0);
+            let existing = accounts.get(&account_id).and_then(Weak::upgrade);
+            existing.unwrap_or_else(|| {
+                let semaphore = Arc::new(Semaphore::new(self.per_account_limit));
+                accounts.insert(account_id, Arc::downgrade(&semaphore));
+                semaphore
+            })
+        };
+        // Queued work for one account cannot occupy the global transfer slots.
+        let account = account
+            .acquire_owned()
+            .await
+            .map_err(|_| Error::Message("账号传输队列已关闭".into()))?;
+        let global = self
+            .global
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(|_| Error::Message("全局传输队列已关闭".into()))?;
+        Ok(TransferPermit {
+            _account: account,
+            _global: global,
+        })
+    }
+}
+
+static BUDGET: Lazy<TransferBudget> = Lazy::new(|| {
+    TransferBudget::new(
+        configured_limit("TGDOWN_TRANSFER_GLOBAL_LIMIT", 4, 32),
+        configured_limit("TGDOWN_TRANSFER_ACCOUNT_LIMIT", 2, 8),
+    )
+});
+
+pub struct TransferPermit {
+    _account: OwnedSemaphorePermit,
+    _global: OwnedSemaphorePermit,
+}
+
+pub async fn acquire(account_id: i64) -> Result<TransferPermit> {
+    BUDGET.acquire(account_id).await
+}
+
+tokio::task_local! { static TASK_ID: i64; }
+
+pub async fn in_task<F: Future>(task_id: i64, future: F) -> F::Output {
+    TASK_ID.scope(task_id, future).await
+}
+
+struct Operation {
+    task_id: i64,
+    direction: TransferDirection,
+    total: Option<u64>,
+    bytes: AtomicU64,
+    resumed: AtomicU64,
+    started: AtomicBool,
+    start: Mutex<Option<Instant>>,
+}
+
+static NEXT_OPERATION: AtomicU64 = AtomicU64::new(1);
+static OPERATIONS: Lazy<Mutex<HashMap<u64, Weak<Operation>>>> =
+    Lazy::new(|| Mutex::new(HashMap::new()));
+
+pub struct TransferScope {
+    id: u64,
+    operation: Arc<Operation>,
+}
+
+#[derive(Clone)]
+pub struct ProgressHandle {
+    operation: Arc<Operation>,
+}
+
+impl TransferScope {
+    pub fn new(task_id: i64, direction: TransferDirection, total: Option<u64>) -> Self {
+        let id = NEXT_OPERATION.fetch_add(1, Ordering::Relaxed);
+        let operation = Arc::new(Operation {
+            task_id,
+            direction,
+            total,
+            bytes: AtomicU64::new(0),
+            resumed: AtomicU64::new(0),
+            started: AtomicBool::new(false),
+            start: Mutex::new(None),
+        });
+        OPERATIONS
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .insert(id, Arc::downgrade(&operation));
+        Self { id, operation }
+    }
+
+    pub fn start(&self) {
+        *self
+            .operation
+            .start
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = Some(Instant::now());
+        self.operation.started.store(true, Ordering::Relaxed);
+    }
+
+    pub fn handle(&self) -> ProgressHandle {
+        ProgressHandle {
+            operation: self.operation.clone(),
+        }
+    }
+}
+
+impl Drop for TransferScope {
+    fn drop(&mut self) {
+        OPERATIONS
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .remove(&self.id);
+    }
+}
+
+impl ProgressHandle {
+    pub fn add(&self, bytes: u64) {
+        self.operation.bytes.fetch_add(bytes, Ordering::Relaxed);
+    }
+    pub fn reset(&self) {
+        self.resume(0);
+    }
+    fn resume(&self, bytes: u64) {
+        self.operation.bytes.store(bytes, Ordering::Relaxed);
+        self.operation.resumed.store(bytes, Ordering::Relaxed);
+    }
+}
+
+pub fn current_scope(direction: TransferDirection, total: Option<u64>) -> Option<TransferScope> {
+    TASK_ID
+        .try_with(|task_id| TransferScope::new(*task_id, direction, total))
+        .ok()
+}
+
+pub fn progress(task_id: i64) -> Option<TgTransferProgress> {
+    let mut operations = OPERATIONS.lock().unwrap_or_else(|error| error.into_inner());
+    operations.retain(|_, value| value.strong_count() > 0);
+    let active = operations
+        .values()
+        .filter_map(Weak::upgrade)
+        .filter(|operation| operation.task_id == task_id)
+        .collect::<Vec<_>>();
+    if active.is_empty() {
+        return None;
+    }
+    let mut bytes = 0u64;
+    let mut total = Some(0u64);
+    let mut speed = 0f64;
+    let mut active_files = 0;
+    let mut uploading = false;
+    for operation in &active {
+        let count = operation.bytes.load(Ordering::Relaxed);
+        bytes = bytes.saturating_add(count);
+        total = total.zip(operation.total).map(|(a, b)| a.saturating_add(b));
+        if operation.started.load(Ordering::Relaxed) {
+            active_files += 1;
+            uploading |= operation.direction == TransferDirection::Upload;
+            if let Some(start) = *operation
+                .start
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+            {
+                speed += count.saturating_sub(operation.resumed.load(Ordering::Relaxed)) as f64
+                    / start.elapsed().as_secs_f64().max(0.1);
+            }
+        }
+    }
+    let bytes_per_second = speed as u64;
+    Some(TgTransferProgress {
+        phase: if active_files == 0 {
+            "queued"
+        } else if uploading {
+            "uploading"
+        } else {
+            "downloading"
+        }
+        .into(),
+        active_files,
+        transferred_bytes: bytes,
+        total_bytes: total,
+        bytes_per_second,
+        eta_seconds: total
+            .filter(|_| bytes_per_second > 0)
+            .map(|total| total.saturating_sub(bytes).div_ceil(bytes_per_second)),
+    })
+}
+
+/// Upload progress counts bytes consumed from the file, not message delivery.
+pub struct ProgressReader<R> {
+    reader: R,
+    handle: Option<ProgressHandle>,
+    _scope: Option<TransferScope>,
+}
+
+impl<R> ProgressReader<R> {
+    pub fn new(reader: R, handle: Option<ProgressHandle>) -> Self {
+        Self {
+            reader,
+            handle,
+            _scope: None,
+        }
+    }
+    pub fn tracked(reader: R, total: Option<u64>) -> Self {
+        let scope = current_scope(TransferDirection::Upload, total);
+        if let Some(scope) = &scope {
+            scope.start();
+        }
+        let handle = scope.as_ref().map(TransferScope::handle);
+        Self {
+            reader,
+            handle,
+            _scope: scope,
+        }
+    }
+}
+
+impl<R: AsyncRead + Unpin> AsyncRead for ProgressReader<R> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buffer: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let before = buffer.filled().len();
+        let result = Pin::new(&mut self.reader).poll_read(cx, buffer);
+        if let Poll::Ready(Ok(())) = &result {
+            if let Some(handle) = &self.handle {
+                handle.add((buffer.filled().len() - before) as u64);
+            }
+        }
+        result
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct DownloadCheckpoint {
+    version: u8,
+    source: String,
+    size: u64,
+    completed: Vec<bool>,
+}
+
+fn checkpoint_path(path: &Path) -> PathBuf {
+    path.with_file_name(format!(
+        "{}.resume.json",
+        path.file_name().unwrap_or_default().to_string_lossy()
+    ))
+}
+
+async fn save_checkpoint(path: &Path, state: &DownloadCheckpoint) -> Result<()> {
+    let temporary = path.with_extension("json.part");
+    let mut file = tokio::fs::File::create(&temporary).await?;
+    file.write_all(&serde_json::to_vec(state)?).await?;
+    file.sync_all().await?;
+    drop(file);
+    tokio::fs::rename(temporary, path).await?;
+    sync_parent(path).await?;
+    Ok(())
+}
+
+async fn create_nonresumable_output(path: &Path) -> Result<tokio::fs::File> {
+    // Persist invalidation before truncating bytes that an older checkpoint
+    // could otherwise still claim are complete after an interrupted overwrite.
+    match tokio::fs::remove_file(checkpoint_path(path)).await {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+    sync_parent(path).await?;
+    Ok(tokio::fs::File::create(path).await?)
+}
+
+pub async fn finish_download(path: &Path) {
+    if let Err(error) = sync_parent(path).await {
+        tracing::warn!("保存下载文件目录失败，已保留恢复记录: {error}");
+        return;
+    }
+    let _ = tokio::fs::remove_file(checkpoint_path(path)).await;
+}
+
+async fn sync_parent(path: &Path) -> Result<()> {
+    #[cfg(unix)]
+    {
+        let parent = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        tokio::fs::File::open(parent).await?.sync_all().await?;
+    }
+    Ok(())
+}
+
+fn retry_delay(error: &InvocationError, attempt: u8) -> Option<Duration> {
+    match error {
+        InvocationError::Rpc(error)
+            if matches!(error.name.as_str(), "FLOOD_WAIT" | "FLOOD_PREMIUM_WAIT") =>
+        {
+            error
+                .value
+                .map(|seconds| Duration::from_secs(u64::from(seconds).max(1)))
+        }
+        InvocationError::Rpc(error) if error.code >= 500 => {
+            Some(Duration::from_secs(1 << attempt.min(3)))
+        }
+        InvocationError::Io(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::TimedOut
+                    | io::ErrorKind::ConnectionReset
+                    | io::ErrorKind::ConnectionAborted
+                    | io::ErrorKind::BrokenPipe
+                    | io::ErrorKind::UnexpectedEof
+                    | io::ErrorKind::Interrupted
+            ) =>
+        {
+            Some(Duration::from_secs(1 << attempt.min(3)))
+        }
+        _ => None,
+    }
+}
+
+fn download_source_identity(
+    location: Option<&grammers_tl_types::enums::InputFileLocation>,
+    dc_id: Option<i32>,
+    size: u64,
+) -> String {
+    use grammers_tl_types::enums::InputFileLocation;
+    // Telegram refreshes file_reference while the underlying media stays the same.
+    // Its stable ID and selected thumbnail identify the bytes being resumed.
+    let media = match location {
+        Some(InputFileLocation::InputDocumentFileLocation(location)) => {
+            format!("document:{}:{:?}", location.id, location.thumb_size)
+        }
+        Some(InputFileLocation::InputPhotoFileLocation(location)) => {
+            format!("photo:{}:{:?}", location.id, location.thumb_size)
+        }
+        Some(InputFileLocation::InputPhotoLegacyFileLocation(location)) => {
+            format!(
+                "legacy-photo:{}:{}:{}",
+                location.id, location.volume_id, location.local_id
+            )
+        }
+        Some(InputFileLocation::InputPeerPhotoFileLocation(location)) => {
+            format!("peer-photo:{}:{}", location.photo_id, location.big)
+        }
+        Some(InputFileLocation::Location(location)) => {
+            format!("location:{}:{}", location.volume_id, location.local_id)
+        }
+        other => format!("other:{other:?}"),
+    };
+    format!("dc={dc_id:?};size={size};{media}")
+}
+
+/// Retry only file reads. Sending a Telegram message is never retried here.
+pub async fn download_media<D: Downloadable>(
+    client: &Client,
+    media: &D,
+    path: &Path,
+    progress: Option<ProgressHandle>,
+    retry_limit: u8,
+) -> Result<()> {
+    if let Some(data) = media.to_data() {
+        let mut output = create_nonresumable_output(path).await?;
+        output.write_all(&data).await?;
+        output.sync_all().await?;
+        if let Some(progress) = progress {
+            progress.add(data.len() as u64);
+        }
+        return Ok(());
+    }
+    let Some(size) = media.size() else {
+        let mut output = create_nonresumable_output(path).await?;
+        let mut download = client.iter_download(media);
+        while let Some(data) = download
+            .next()
+            .await
+            .map_err(|error| Error::Message(format!("下载媒体失败: {error}")))?
+        {
+            output.write_all(&data).await?;
+            if let Some(progress) = &progress {
+                progress.add(data.len() as u64);
+            }
+        }
+        output.sync_all().await?;
+        return Ok(());
+    };
+    let source = download_source_identity(
+        media.to_raw_input_location().as_ref(),
+        media.dc_id(),
+        size as u64,
+    );
+    download_chunks(path, size as u64, source, progress, |index| async move {
+        let chunk =
+            i32::try_from(index).map_err(|_| Error::Message("媒体分块数量超出范围".into()))?;
+        for attempt in 0..=retry_limit.min(20) {
+            match client
+                .iter_download(media)
+                .chunk_size(CHUNK_SIZE as i32)
+                .skip_chunks(chunk)
+                .next()
+                .await
+            {
+                Ok(data) => return Ok(data.unwrap_or_default()),
+                Err(error) => {
+                    if attempt < retry_limit.min(20) {
+                        if let Some(delay) = retry_delay(&error, attempt) {
+                            tokio::time::sleep(delay).await;
+                            continue;
+                        }
+                    }
+                    return Err(Error::Message(format!("下载分块失败: {error}")));
+                }
+            }
+        }
+        unreachable!()
+    })
+    .await
+}
+
+async fn download_chunks<F, Fut>(
+    path: &Path,
+    size: u64,
+    source: String,
+    progress: Option<ProgressHandle>,
+    fetch: F,
+) -> Result<()>
+where
+    F: Fn(usize) -> Fut,
+    Fut: Future<Output = Result<Vec<u8>>>,
+{
+    let count = usize::try_from(size.div_ceil(CHUNK_SIZE as u64))
+        .map_err(|_| Error::Message("文件过大".into()))?;
+    let checkpoint_file = checkpoint_path(path);
+    let previous = match tokio::fs::read(&checkpoint_file).await {
+        Ok(bytes) => serde_json::from_slice::<DownloadCheckpoint>(&bytes).ok(),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error.into()),
+    };
+    let can_resume = previous.as_ref().is_some_and(|previous| {
+        previous.version == 1
+            && previous.source == source
+            && previous.size == size
+            && previous.completed.len() == count
+    }) && tokio::fs::metadata(path)
+        .await
+        .is_ok_and(|metadata| metadata.is_file() && metadata.len() == size);
+    let mut checkpoint = if can_resume {
+        previous.unwrap()
+    } else {
+        DownloadCheckpoint {
+            version: 1,
+            source,
+            size,
+            completed: vec![false; count],
+        }
+    };
+    // Invalidate old completion bits before recreating or resizing the data file.
+    if !can_resume {
+        save_checkpoint(&checkpoint_file, &checkpoint).await?;
+    }
+    let mut file = tokio::fs::OpenOptions::new()
+        .create(true)
+        .truncate(!can_resume)
+        .read(true)
+        .write(true)
+        .open(path)
+        .await?;
+    if !can_resume {
+        file.set_len(size).await?;
+    }
+    let completed_bytes = checkpoint
+        .completed
+        .iter()
+        .enumerate()
+        .filter(|(_, done)| **done)
+        .map(|(index, _)| {
+            (size.saturating_sub(index as u64 * CHUNK_SIZE as u64)).min(CHUNK_SIZE as u64)
+        })
+        .sum();
+    if let Some(progress) = &progress {
+        progress.resume(completed_bytes);
+    }
+    let missing = checkpoint
+        .completed
+        .iter()
+        .enumerate()
+        .filter_map(|(index, done)| (!done).then_some(index))
+        .collect::<Vec<_>>();
+    let workers = if size > 10 * 1024 * 1024 {
+        CHUNK_WORKERS
+    } else {
+        1
+    };
+    let mut chunks = stream::iter(missing.into_iter().map(|index| {
+        let future = fetch(index);
+        async move { (index, future.await) }
+    }))
+    .buffer_unordered(workers);
+    let mut pending = 0;
+    let mut failure = None;
+    while let Some((index, result)) = chunks.next().await {
+        let data = match result {
+            Ok(data) => data,
+            Err(error) => {
+                failure = Some(error);
+                break;
+            }
+        };
+        let offset = index as u64 * CHUNK_SIZE as u64;
+        let expected = size.saturating_sub(offset).min(CHUNK_SIZE as u64) as usize;
+        if data.len() != expected {
+            failure = Some(Error::Message(format!(
+                "下载分块不完整，预期 {expected} 字节，实际 {} 字节",
+                data.len()
+            )));
+            break;
+        }
+        file.seek(io::SeekFrom::Start(offset)).await?;
+        file.write_all(&data).await?;
+        checkpoint.completed[index] = true;
+        if let Some(progress) = &progress {
+            progress.add(data.len() as u64);
+        }
+        pending += 1;
+        if pending >= CHECKPOINT_INTERVAL {
+            file.sync_data().await?;
+            save_checkpoint(&checkpoint_file, &checkpoint).await?;
+            pending = 0;
+        }
+    }
+    drop(chunks);
+    // A completion bit is durable only after the matching bytes are flushed.
+    file.sync_all().await?;
+    save_checkpoint(&checkpoint_file, &checkpoint).await?;
+    if let Some(error) = failure {
+        return Err(error);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::AsyncReadExt;
+
+    #[test]
+    fn download_identity_uses_stable_document_and_thumbnail_fields() {
+        let location = |id, reference, access_hash, thumb: &str| {
+            grammers_tl_types::enums::InputFileLocation::InputDocumentFileLocation(
+                grammers_tl_types::types::InputDocumentFileLocation {
+                    id,
+                    access_hash,
+                    file_reference: vec![reference],
+                    thumb_size: thumb.into(),
+                },
+            )
+        };
+        let identity = download_source_identity(Some(&location(71, 1, 2, "")), Some(2), 100);
+        assert_eq!(
+            identity,
+            download_source_identity(Some(&location(71, 5, 6, "")), Some(2), 100)
+        );
+        assert_ne!(
+            identity,
+            download_source_identity(Some(&location(72, 1, 2, "")), Some(2), 100)
+        );
+        assert_ne!(
+            identity,
+            download_source_identity(Some(&location(71, 1, 2, "m")), Some(2), 100)
+        );
+        assert_ne!(
+            identity,
+            download_source_identity(Some(&location(71, 1, 2, "")), Some(3), 100)
+        );
+        assert_ne!(
+            identity,
+            download_source_identity(Some(&location(71, 1, 2, "")), Some(2), 101)
+        );
+    }
+
+    struct TestDirectory(PathBuf);
+    impl TestDirectory {
+        fn new() -> Self {
+            let directory = std::env::temp_dir().join(format!(
+                "tgdown-transfer-{}-{}",
+                std::process::id(),
+                NEXT_OPERATION.fetch_add(1, Ordering::Relaxed)
+            ));
+            std::fs::create_dir_all(&directory).unwrap();
+            Self(directory)
+        }
+        fn file(&self) -> PathBuf {
+            self.0.join("media.part")
+        }
+    }
+    impl Drop for TestDirectory {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[tokio::test]
+    async fn account_queue_does_not_block_other_accounts_and_releases_permits() {
+        let budget = TransferBudget::new(2, 1);
+        let first = budget.acquire(1).await.unwrap();
+        let mut blocked = Box::pin(budget.acquire(1));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(10), &mut blocked)
+                .await
+                .is_err()
+        );
+        let other = tokio::time::timeout(Duration::from_secs(1), budget.acquire(2))
+            .await
+            .unwrap()
+            .unwrap();
+        drop(first);
+        let second = tokio::time::timeout(Duration::from_secs(1), blocked)
+            .await
+            .unwrap()
+            .unwrap();
+        drop(second);
+        drop(other);
+        assert_eq!(budget.global.available_permits(), 2);
+    }
+
+    #[tokio::test]
+    async fn retries_reset_only_the_affected_download_in_memory() {
+        let id = -1004;
+        in_task(id, async {
+            let first = current_scope(TransferDirection::Download, Some(12)).unwrap();
+            let second = current_scope(TransferDirection::Download, Some(8)).unwrap();
+            assert_eq!(progress(id).unwrap().phase, "queued");
+            first.start();
+            second.start();
+            first.handle().add(5);
+            second.handle().add(4);
+            first.handle().reset();
+            let status = progress(id).unwrap();
+            assert_eq!(status.active_files, 2);
+            assert_eq!(status.transferred_bytes, 4);
+            assert_eq!(status.total_bytes, Some(20));
+            assert_eq!(status.phase, "downloading");
+        })
+        .await;
+        assert!(progress(id).is_none());
+    }
+
+    #[tokio::test]
+    async fn reader_reports_bytes_and_scope_is_removed_after_completion() {
+        let task_id = -1001;
+        in_task(task_id, async {
+            let mut reader = ProgressReader::tracked(&b"upload bytes"[..], Some(12));
+            assert_eq!(progress(task_id).unwrap().phase, "uploading");
+            let mut buffer = Vec::new();
+            reader.read_to_end(&mut buffer).await.unwrap();
+            let state = progress(task_id).unwrap();
+            assert_eq!(state.transferred_bytes, 12);
+            assert_eq!(state.total_bytes, Some(12));
+            drop(reader);
+            assert!(progress(task_id).is_none());
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn caller_owned_scopes_keep_upload_progress_until_album_confirmation() {
+        let task_id = -1003;
+        in_task(task_id, async {
+            let mut scopes = Vec::new();
+            for content in [b"first".as_slice(), b"second".as_slice()] {
+                let scope =
+                    current_scope(TransferDirection::Upload, Some(content.len() as u64)).unwrap();
+                scope.start();
+                let mut reader = ProgressReader::new(content, Some(scope.handle()));
+                let mut bytes = Vec::new();
+                reader.read_to_end(&mut bytes).await.unwrap();
+                assert_eq!(bytes, content);
+                drop(reader);
+                scopes.push(scope);
+                let progress = progress(task_id).unwrap();
+                assert_eq!(progress.phase, "uploading");
+                assert_eq!(progress.active_files, scopes.len());
+                assert_eq!(progress.transferred_bytes, progress.total_bytes.unwrap());
+            }
+            let state = progress(task_id).unwrap();
+            assert_eq!(state.transferred_bytes, 11);
+            assert_eq!(state.total_bytes, Some(11));
+            // Completion of the read streams does not imply message delivery.
+            tokio::task::yield_now().await;
+            assert!(progress(task_id).is_some());
+            drop(scopes);
+            assert!(progress(task_id).is_none());
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn download_resumes_only_durable_chunks_and_validates_source() {
+        let directory = TestDirectory::new();
+        let path = directory.file();
+        let size = CHUNK_SIZE as u64 * 2 + 17;
+        let result = download_chunks(&path, size, "source-a".into(), None, |index| async move {
+            if index == 1 {
+                Err(Error::Message("simulated disconnect".into()))
+            } else {
+                Ok(vec![index as u8 + 1; CHUNK_SIZE])
+            }
+        })
+        .await;
+        assert!(result.is_err());
+        let state: DownloadCheckpoint =
+            serde_json::from_slice(&tokio::fs::read(checkpoint_path(&path)).await.unwrap())
+                .unwrap();
+        assert_eq!(state.completed, vec![true, false, false]);
+        let requested = Arc::new(Mutex::new(Vec::new()));
+        let scope = TransferScope::new(-1002, TransferDirection::Download, Some(size));
+        scope.start();
+        download_chunks(
+            &path,
+            size,
+            "source-a".into(),
+            Some(scope.handle()),
+            |index| {
+                requested.lock().unwrap().push(index);
+                async move {
+                    Ok(vec![
+                        index as u8 + 1;
+                        if index == 2 { 17 } else { CHUNK_SIZE }
+                    ])
+                }
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(*requested.lock().unwrap(), vec![1, 2]);
+        assert_eq!(progress(-1002).unwrap().transferred_bytes, size);
+        let bytes = tokio::fs::read(&path).await.unwrap();
+        assert!(bytes[..CHUNK_SIZE].iter().all(|byte| *byte == 1));
+        assert!(bytes[CHUNK_SIZE..CHUNK_SIZE * 2]
+            .iter()
+            .all(|byte| *byte == 2));
+        assert!(bytes[CHUNK_SIZE * 2..].iter().all(|byte| *byte == 3));
+        requested.lock().unwrap().clear();
+        download_chunks(&path, size, "source-b".into(), None, |index| {
+            requested.lock().unwrap().push(index);
+            async move { Ok(vec![9; if index == 2 { 17 } else { CHUNK_SIZE }]) }
+        })
+        .await
+        .unwrap();
+        assert_eq!(*requested.lock().unwrap(), vec![0, 1, 2]);
+        assert!(tokio::fs::read(&path)
+            .await
+            .unwrap()
+            .iter()
+            .all(|byte| *byte == 9));
+        finish_download(&path).await;
+        assert!(!checkpoint_path(&path).exists());
+    }
+
+    #[tokio::test]
+    async fn nonresumable_overwrite_cannot_reuse_old_completed_chunks() {
+        let directory = TestDirectory::new();
+        let path = directory.file();
+        let size = CHUNK_SIZE as u64 * 2;
+        assert!(
+            download_chunks(&path, size, "old-source".into(), None, |index| async move {
+                if index == 1 {
+                    Err(Error::Message("simulated disconnect".into()))
+                } else {
+                    Ok(vec![1; CHUNK_SIZE])
+                }
+            })
+            .await
+            .is_err()
+        );
+        let state: DownloadCheckpoint =
+            serde_json::from_slice(&tokio::fs::read(checkpoint_path(&path)).await.unwrap())
+                .unwrap();
+        assert_eq!(state.completed, vec![true, false]);
+
+        let mut output = create_nonresumable_output(&path).await.unwrap();
+        assert!(!checkpoint_path(&path).exists());
+        assert_eq!(output.metadata().await.unwrap().len(), 0);
+        // An unknown-size source can fail after writing the old source size.
+        output.write_all(&vec![9; size as usize]).await.unwrap();
+        output.sync_all().await.unwrap();
+        drop(output);
+
+        let requested = Arc::new(Mutex::new(Vec::new()));
+        download_chunks(&path, size, "old-source".into(), None, |index| {
+            requested.lock().unwrap().push(index);
+            async move { Ok(vec![index as u8 + 1; CHUNK_SIZE]) }
+        })
+        .await
+        .unwrap();
+        assert_eq!(*requested.lock().unwrap(), vec![0, 1]);
+        let bytes = tokio::fs::read(&path).await.unwrap();
+        assert!(bytes[..CHUNK_SIZE].iter().all(|byte| *byte == 1));
+        assert!(bytes[CHUNK_SIZE..].iter().all(|byte| *byte == 2));
+    }
+
+    #[tokio::test]
+    async fn failed_checkpoint_invalidation_preserves_existing_download_bytes() {
+        let directory = TestDirectory::new();
+        let path = directory.file();
+        tokio::fs::write(&path, b"existing media").await.unwrap();
+        // A directory at the checkpoint path makes remove_file fail.
+        tokio::fs::create_dir(checkpoint_path(&path)).await.unwrap();
+        assert!(create_nonresumable_output(&path).await.is_err());
+        assert_eq!(tokio::fs::read(&path).await.unwrap(), b"existing media");
+    }
+
+    #[tokio::test]
+    async fn short_chunk_never_becomes_complete() {
+        let directory = TestDirectory::new();
+        let path = directory.file();
+        assert!(
+            download_chunks(&path, 20, "source".into(), None, |_| async {
+                Ok(vec![1; 19])
+            })
+            .await
+            .is_err()
+        );
+        let state: DownloadCheckpoint =
+            serde_json::from_slice(&tokio::fs::read(checkpoint_path(&path)).await.unwrap())
+                .unwrap();
+        assert_eq!(state.completed, vec![false]);
+    }
+
+    #[test]
+    fn only_transient_read_errors_are_retried_and_flood_wait_is_honored() {
+        let rpc = |code, name: &str, value| {
+            InvocationError::Rpc(grammers_mtsender::RpcError {
+                code,
+                name: name.into(),
+                value,
+                caused_by: None,
+            })
+        };
+        assert_eq!(
+            retry_delay(&rpc(420, "FLOOD_WAIT", Some(45)), 0),
+            Some(Duration::from_secs(45))
+        );
+        assert!(retry_delay(&rpc(400, "FILE_REFERENCE_EXPIRED", None), 0).is_none());
+        assert!(retry_delay(&rpc(403, "CHAT_WRITE_FORBIDDEN", None), 0).is_none());
+        assert_eq!(
+            retry_delay(&rpc(500, "RPC_CALL_FAIL", None), 2),
+            Some(Duration::from_secs(4))
+        );
+    }
+}

@@ -27,6 +27,7 @@ import {
   ElTag
 } from 'element-plus'
 import { ContentWrap } from '@/components/ContentWrap'
+import TransferProgress from './components/TransferProgress.vue'
 import { BaseButton } from '@/components/Button'
 import { GetTgAccountList } from '@/api/tgaccount'
 import type { TgAccountType } from '@/api/tgaccount'
@@ -267,6 +268,10 @@ const loadTasks = async () => {
     const res = await GetTgDownloadTasks()
     if (!componentActive || generation !== tasksGeneration) return
     tasks.value = res.data?.list || []
+    if (detailDialogVisible.value && detailTask.value) {
+      const current = tasks.value.find((item) => item.task_id === detailTask.value?.task_id)
+      if (current) detailTask.value = current
+    }
     tasksError.value = ''
   } catch (e: any) {
     if (componentActive && generation === tasksGeneration) {
@@ -805,8 +810,9 @@ onUnmounted(() => {
                           ? '失败'
                           : '等待中'
             }}</ElTag
-          ><span v-if="task.error" class="tg-download__task-error">{{ task.error }}</span></div
-        >
+          ><span v-if="task.error" class="tg-download__task-error">{{ task.error }}</span>
+          <TransferProgress :progress="task.transfer_progress" :task-status="task.status"
+        /></div>
         <div class="tg-download__task-actions"
           ><BaseButton
             v-if="task.status !== 'completed'"
@@ -1002,6 +1008,11 @@ onUnmounted(() => {
           {{ albumGroups.reduce((sum, group) => sum + group.records.length, 0) }} 个文件</span
         ></div
       >
+      <TransferProgress
+        :progress="detailTask?.transfer_progress"
+        :task-status="detailTask?.status"
+        class="tg-download__detail-transfer"
+      />
       <div v-if="albumGroups.length" class="tg-download__album-panel">
         <div class="tg-download__relation-heading">相册分组</div>
         <div class="tg-download__album-groups">
@@ -1165,6 +1176,9 @@ onUnmounted(() => {
 .tg-download__task-main > span {
   color: var(--el-text-color-secondary);
   font-size: 12px;
+}
+.tg-download__detail-transfer {
+  margin-bottom: 16px;
 }
 .tg-download__task-actions {
   display: flex;

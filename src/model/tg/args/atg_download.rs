@@ -106,7 +106,19 @@ pub struct TgDownloadTask {
     pub error: Option<String>,
     pub current_message_id: Option<i32>,
     pub current_file_name: Option<String>,
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub transfer_progress: Option<TgTransferProgress>,
     pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TgTransferProgress {
+    pub phase: String,
+    pub active_files: usize,
+    pub transferred_bytes: u64,
+    pub total_bytes: Option<u64>,
+    pub bytes_per_second: u64,
+    pub eta_seconds: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
