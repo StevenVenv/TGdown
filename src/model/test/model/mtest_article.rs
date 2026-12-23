@@ -37,7 +37,6 @@ impl TestArticleModel {
     pub async fn add(arg: TestArticleAdd) -> Result<String> {
         let db = DB().await;
         let id = GID().await;
-        let now = Local::now().naive_local();
         let model = test_article::ActiveModel {
             id: Set(id),
             category_id: Set(arg.category_id),

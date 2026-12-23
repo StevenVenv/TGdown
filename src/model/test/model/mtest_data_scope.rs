@@ -55,7 +55,6 @@ impl TestDataScopeModel {
     pub async fn add(arg: TestDataScopeAdd, userinfo: UserInfo) -> Result<String> {
         let db = DB().await;
         let id = GID().await;
-        let now = Local::now().naive_local();
 
         let rec_scope = check_record_scope(
             db,

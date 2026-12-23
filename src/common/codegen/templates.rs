@@ -121,7 +121,6 @@ impl {{ model_alias }} {
     pub async fn add(arg: {{ add_name }}) -> Result<String> {
         let db = DB().await;
         let id = GID().await;
-        let now = Local::now().naive_local();
         let model = {{ entity_mod_name }}::ActiveModel {
             {{ primary_key }}: Set(id),
 {%- for field in add_fields %}
@@ -251,7 +250,6 @@ impl {{ model_alias }} {
     pub async fn add(arg: {{ add_name }}, userinfo: UserInfo) -> Result<String> {
         let db = DB().await;
         let id = GID().await;
-        let now = Local::now().naive_local();
 
         let rec_scope = check_record_scope(
             db,

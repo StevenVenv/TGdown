@@ -35,7 +35,6 @@ impl TestCategoryModel {
     pub async fn add(arg: TestCategoryAdd) -> Result<String> {
         let db = DB().await;
         let id = GID().await;
-        let now = Local::now().naive_local();
         let model = test_category::ActiveModel {
             id: Set(id),
             name: Set(arg.name),

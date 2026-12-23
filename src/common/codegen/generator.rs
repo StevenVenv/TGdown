@@ -543,6 +543,7 @@ impl ActiveModelBehavior for ActiveModel {}
         let templates = [
             ("TEMPLATE_ARGS", TEMPLATE_ARGS),
             ("TEMPLATE_MODEL", TEMPLATE_MODEL),
+            ("TEMPLATE_MODEL_DATA_SCOPE", TEMPLATE_MODEL_DATA_SCOPE),
             ("TEMPLATE_SERVICE", TEMPLATE_SERVICE),
             ("TEMPLATE_API_ROUTE_FN", TEMPLATE_API_ROUTE_FN),
             ("TEMPLATE_API_NEST", TEMPLATE_API_NEST),
@@ -559,7 +560,11 @@ impl ActiveModelBehavior for ActiveModel {}
                 .unwrap_or_else(|e| panic!("Context error for {}: {}", name, e));
             let result = Tera::one_off(tpl, &context, false)
                 .unwrap_or_else(|e| panic!("Render error for {}: {}", name, e));
-            println!("=== {} ===\n{}\n", name, result);
+            assert!(!result.is_empty(), "{name} rendered an empty template");
+            if matches!(*name, "TEMPLATE_MODEL" | "TEMPLATE_MODEL_DATA_SCOPE") {
+                assert!(!result.contains("let now ="));
+                assert!(result.contains("active_model.updated_at = Set(Local::now()"));
+            }
         }
     }
 

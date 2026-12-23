@@ -28,7 +28,6 @@ impl TestApiModel {
     pub async fn add(arg: TestApiAdd) -> Result<String> {
         let db = DB().await;
         let id = GID().await;
-        let now = Local::now().naive_local();
         let model = test_api::ActiveModel {
             id: Set(id),
             name: Set(arg.name),
