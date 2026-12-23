@@ -67,7 +67,9 @@ export type TgDownloadRecordStatus =
   'pending' | 'downloading' | 'downloaded' | 'skipped' | 'failed' | string
 
 export interface TgDownloadRecord {
+  record_id?: number
   message_id: number
+  source_media?: { photo: string } | { document: string }
   file_name: string
   media_type: string
   caption?: string
@@ -82,9 +84,18 @@ export interface TgDownloadRecord {
   original_file_name?: string | null
   local_path?: string | null
   checksum?: string | null
+  checksum_algorithm?: string | null
   processed_path?: string | null
   publish_status?: string | null
   published_message_ids?: number[]
+  publish_root_message_id?: number | null
+  publish_in_progress?: boolean
+  cover_published?: boolean
+  cover_image_confirmed?: boolean
+  cover_frames_sent?: number
+  preview_published?: boolean
+  preview_root_message_id?: number | null
+  preview_frames_sent?: number
 }
 
 export interface TgDownloadTaskDetail {
@@ -185,7 +196,7 @@ export interface TgTemplateRules {
 }
 
 export const ScanTgMedia = (data: TgMediaQuery) =>
-  request.post<IResponse<{ list: TgMediaItem[] }>>({
+  request.post<IResponse<TgMediaItem[]>>({
     url: TgDownloadApi.Scan,
     data,
     timeout: 120000

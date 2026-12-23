@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
-import { GetTgProxy, SaveTgProxy, TestTgProxy } from '@/api/tgproxy'
+import { computed, ref, onMounted, onBeforeUnmount, watch } from 'vue'
+import { GetTgProxy, SaveTgProxy, TestTgProxy, TestSavedTgProxy } from '@/api/tgproxy'
 import type { ProxyTestResult } from '@/api/tgproxy'
 import { ContentWrap } from '@/components/ContentWrap'
 import { BaseButton } from '@/components/Button'
@@ -17,111 +17,158 @@ import {
 const loading = ref(false)
 const saving = ref(false)
 const testing = ref(false)
+const loadError = ref('')
+const busy = computed(() => loading.value || saving.value || testing.value)
+let active = true
 
-/** 表单数据 */
 const form = ref({
   enable: '0',
   proxy_type: 'socks5',
   host: '',
-  port: 1080,
+  port: 1080 as number | undefined,
   username: '',
-  password: ''
+  password: '',
+  remark: ''
 })
 
-/** 是否已保存过密码 */
 const hasPassword = ref(false)
+const hasSavedProxy = ref(false)
+const clearPassword = ref(false)
+const checkingSaved = ref(false)
 const lastCheckAt = ref('')
 const lastCheckOk = ref('0')
 const lastLatency = ref(0)
 const lastError = ref('')
-
-/** 测试结果 */
 const testResult = ref<ProxyTestResult | null>(null)
 
-const load = async () => {
+watch(form, () => (testResult.value = null), { deep: true, flush: 'sync' })
+
+const load = async (preserveDraft = false) => {
   loading.value = true
+  if (!preserveDraft) loadError.value = ''
   try {
     const res = await GetTgProxy()
-    if (res) {
-      const d = res.data
+    if (!active) return
+    if (!res?.data) throw new Error('代理配置读取失败，请重试')
+    const d = res.data
+    hasSavedProxy.value = Boolean(d.host && d.port)
+    if (!preserveDraft) {
+      clearPassword.value = false
       form.value = {
         enable: d.enable,
         proxy_type: d.proxy_type,
         host: d.host,
         port: d.port || 1080,
         username: d.username,
-        password: ''
+        password: '',
+        remark: d.remark || ''
       }
-      hasPassword.value = d.has_password
-      lastCheckAt.value = d.last_check_at || ''
-      lastCheckOk.value = d.last_check_ok
-      lastLatency.value = d.last_latency
-      lastError.value = d.last_error || ''
     }
+    hasPassword.value = d.has_password
+    lastCheckAt.value = d.last_check_at || ''
+    lastCheckOk.value = d.last_check_ok
+    lastLatency.value = d.last_latency
+    lastError.value = d.last_error || ''
+  } catch (e: any) {
+    if (!active) return
+    const message = e?.response?.data?.message || e?.message || '代理配置读取失败，请重试'
+    if (preserveDraft) ElMessage.warning('检测记录刷新失败，当前填写的内容已保留')
+    else loadError.value = message
   } finally {
-    loading.value = false
+    if (active) loading.value = false
   }
 }
 
-/** 测试当前填写的内容（不保存） */
-const handleTest = async () => {
+const validate = () => {
   if (!form.value.host.trim()) {
     ElMessage.warning('请填写代理地址')
+    return false
+  }
+  if (
+    !Number.isInteger(form.value.port) ||
+    Number(form.value.port) < 1 ||
+    Number(form.value.port) > 65535
+  ) {
+    ElMessage.warning('端口必须是 1 至 65535 之间的整数')
+    return false
+  }
+  return true
+}
+
+/** 草稿测试不写入历史，不使用已保存的认证信息。 */
+const handleTest = async () => {
+  if (busy.value || loadError.value || !validate()) return
+  if (hasPassword.value && !clearPassword.value && form.value.username && !form.value.password) {
+    ElMessage.warning('测试草稿请重新输入密码，或点击“测试已保存配置”')
     return
   }
   testing.value = true
   testResult.value = null
   try {
     const res = await TestTgProxy({
-      host: form.value.host,
-      port: form.value.port,
+      host: form.value.host.trim(),
+      port: Number(form.value.port),
       username: form.value.username,
-      password: form.value.password
+      password: clearPassword.value ? '' : form.value.password
     })
-    if (res) {
-      testResult.value = res.data
-      if (res.data.ok) {
-        ElMessage.success(res.data.message)
-      }
-      // 测试后刷新，取回服务端记录的检测结果
-      await load()
-    }
+    if (!active) return
+    if (!res?.data) throw new Error('未收到代理检测结果')
+    testResult.value = res.data
+    if (res.data.ok) ElMessage.success(res.data.message)
   } catch (e: any) {
-    const msg = e?.response?.data?.message || e?.message || '测试失败'
-    ElMessage.error(msg)
-    await load()
+    if (!active) return
+    ElMessage.error(e?.response?.data?.message || e?.message || '测试失败')
   } finally {
+    if (active) testing.value = false
+  }
+}
+
+const handleTestSaved = async () => {
+  if (busy.value || loadError.value || !hasSavedProxy.value) return
+  testing.value = true
+  checkingSaved.value = true
+  testResult.value = null
+  try {
+    const res = await TestSavedTgProxy()
+    if (!active) return
+    if (!res?.data) throw new Error('未收到代理检测结果')
+    testResult.value = { ...res.data, message: '已保存配置 · ' + res.data.message }
+  } catch (e: any) {
+    if (active) ElMessage.error(e?.response?.data?.message || e?.message || '已保存代理测试失败')
+  } finally {
+    if (active) await load(true)
+    checkingSaved.value = false
     testing.value = false
   }
 }
 
 const handleSave = async () => {
-  if (!form.value.host.trim()) {
-    ElMessage.warning('请填写代理地址')
-    return
-  }
+  if (busy.value || loadError.value || !validate()) return
   saving.value = true
   try {
     await SaveTgProxy({
       enable: form.value.enable,
       proxy_type: form.value.proxy_type,
-      host: form.value.host,
-      port: form.value.port,
+      host: form.value.host.trim(),
+      port: Number(form.value.port),
       username: form.value.username,
-      // 仅在用户输入了密码时才提交
-      password: form.value.password ? form.value.password : undefined,
-      remark: ''
+      password: clearPassword.value ? '' : form.value.password || undefined,
+      remark: form.value.remark
     })
+    if (!active) return
     ElMessage.success('保存成功')
     await load()
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message || '保存失败')
+    if (active) ElMessage.error(e?.response?.data?.message || e?.message || '保存失败')
   } finally {
-    saving.value = false
+    if (active) saving.value = false
   }
 }
 
-onMounted(load)
+onMounted(() => load())
+onBeforeUnmount(() => {
+  active = false
+})
 </script>
 
 <template>
@@ -131,10 +178,28 @@ onMounted(load)
       show-icon
       :closable="false"
       class="mb-16px"
-      title="配置 SOCKS5 代理后，TG 账号登录与消息拉取都会通过该代理连接 Telegram。网络连接失败时请先在此测试代理是否可用。"
+      title="配置 SOCKS5 代理后，TG 账号登录与消息拉取都会通过该代理连接 Telegram。检测通过代理访问 Cloudflare，不代表 Telegram 一定可用。"
     />
 
-    <ElForm :model="form" label-width="110px" style="max-width: 560px" v-loading="loading">
+    <ElAlert
+      v-if="loadError"
+      type="error"
+      show-icon
+      :closable="false"
+      class="mb-16px"
+      :title="loadError"
+    />
+    <BaseButton v-if="loadError" class="mb-16px" :disabled="busy" @click="load()"
+      >重新加载</BaseButton
+    >
+
+    <ElForm
+      :model="form"
+      :disabled="busy || !!loadError"
+      label-width="110px"
+      style="max-width: 560px"
+      v-loading="loading"
+    >
       <ElFormItem label="启用代理">
         <ElSwitch v-model="form.enable" active-value="1" inactive-value="0" />
       </ElFormItem>
@@ -152,6 +217,7 @@ onMounted(load)
           v-model="form.port"
           :min="1"
           :max="65535"
+          :precision="0"
           controls-position="right"
           style="width: 100%"
         />
@@ -166,13 +232,42 @@ onMounted(load)
           v-model="form.password"
           type="password"
           show-password
+          :disabled="clearPassword"
           :placeholder="hasPassword ? '已保存，留空表示不修改' : '选填'"
         />
       </ElFormItem>
 
+      <div v-if="hasPassword" class="mb-16px text-13px text-gray-500">
+        保存时留空保留原密码。更换地址、端口或用户名时，请重新输入或清除密码。
+        <div>保存时清除原密码 <ElSwitch v-model="clearPassword" /></div>
+      </div>
+
+      <ElFormItem label="备注">
+        <ElInput v-model="form.remark" type="textarea" :rows="2" placeholder="选填" />
+      </ElFormItem>
+
       <ElFormItem>
-        <BaseButton type="primary" :loading="saving" @click="handleSave">保存</BaseButton>
-        <BaseButton class="ml-8px" :loading="testing" @click="handleTest">测试连通性</BaseButton>
+        <BaseButton
+          type="primary"
+          :loading="saving"
+          :disabled="busy || !!loadError"
+          @click="handleSave"
+          >保存</BaseButton
+        >
+        <BaseButton
+          class="ml-8px"
+          :loading="testing && !checkingSaved"
+          :disabled="busy || !!loadError"
+          @click="handleTest"
+          >测试草稿</BaseButton
+        >
+        <BaseButton
+          class="ml-8px"
+          :loading="checkingSaved"
+          :disabled="busy || !!loadError || !hasSavedProxy"
+          @click="handleTestSaved"
+          >测试已保存配置</BaseButton
+        >
       </ElFormItem>
     </ElForm>
 
@@ -190,7 +285,7 @@ onMounted(load)
 
     <!-- 历史检测结果 -->
     <div class="mt-16px text-14px" style="max-width: 560px">
-      <div class="font-600 mb-8px">最近一次检测</div>
+      <div class="font-600 mb-8px">已保存配置的最近一次检测</div>
       <div v-if="!lastCheckAt" class="text-gray-400">尚未检测</div>
       <div v-else>
         <div>

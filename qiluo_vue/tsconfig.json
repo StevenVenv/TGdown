@@ -28,7 +28,7 @@
       "vite/client",
       "element-plus/global",
       "@types/qrcode",
-      "vite-plugin-svg-icons/client"
+      "./node_modules/vite-plugin-svg-icons/client.d.ts"
     ]
   },
   "include": ["src", "types/**/*.d.ts", "mock/**/*.ts"]

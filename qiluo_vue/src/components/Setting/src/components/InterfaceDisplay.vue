@@ -118,7 +118,7 @@ const dynamicRouterChange = (show: boolean) => {
 // 服务端动态路由
 const serverDynamicRouter = ref(appStore.getServerDynamicRouter)
 
-const serverDynamicRouterChange = (show: boolean) => {
+const serverDynamicRouterChange = () => {
   ElMessage.info(t('setting.reExperienced'))
   //appStore.setServerDynamicRouter(show)
 }

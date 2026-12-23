@@ -55,9 +55,9 @@ export const TestTgProxy = (data: {
   username: string
   password: string
 }): Promise<IResponse<ProxyTestResult>> => {
-  return request.post({ url: TgProxyApi.Test, data })
+  return request.post({ url: TgProxyApi.Test, data, timeout: 30000 })
 }
 
 export const TestSavedTgProxy = (): Promise<IResponse<ProxyTestResult>> => {
-  return request.post({ url: TgProxyApi.TestSaved })
+  return request.post({ url: TgProxyApi.TestSaved, timeout: 30000 })
 }

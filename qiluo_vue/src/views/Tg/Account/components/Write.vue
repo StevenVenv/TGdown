@@ -21,24 +21,15 @@ const props = defineProps({
 /** 当前表单中的账号类型，用于动态决定哪些字段必填 */
 const currentType = ref<string>('tg')
 
-/**
- * 按账号类型决定必填项：
- * - tg（读取下载）：手机号、API ID、API Hash 必填
- * - bot（上传）：Bot Token 必填
- */
-const rules = computed(() => {
-  const base: Record<string, any> = {
-    account_type: [required()],
-    name: [required()]
-  }
-  if (currentType.value === 'bot') {
-    base.bot_token = [required()]
-  } else {
-    base.phone = [required()]
-    base.api_hash = [required()]
-  }
-  return base
-})
+// 个人账号可使用全局 API 凭据并扫码登录，编辑时仅提交显式输入的新凭据。
+const rules = computed(() => ({
+  account_type: [required()],
+  name: [{ ...required(), whitespace: true, max: 64 }],
+  bot_token:
+    currentType.value === 'bot' && props.actionType === 'add'
+      ? [{ ...required(), whitespace: true }]
+      : []
+}))
 
 const formSchema = ref<FormSchema[]>([
   {
@@ -60,6 +51,7 @@ const formSchema = ref<FormSchema[]>([
             <div class="w-[100%]">
               <ElRadioGroup
                 v-model={formData.account_type}
+                disabled={props.actionType === 'edit'}
                 onChange={(v: any) => (currentType.value = v)}
               >
                 <ElRadio value="tg">TG 账号（读取下载）</ElRadio>
@@ -112,7 +104,8 @@ const formSchema = ref<FormSchema[]>([
     label: 'API Hash',
     component: 'Input',
     componentProps: {
-      placeholder: '在 my.telegram.org 申请',
+      placeholder: '选填，留空使用全局 API 凭据',
+      type: 'password',
       showPassword: true
     }
   },
@@ -121,7 +114,8 @@ const formSchema = ref<FormSchema[]>([
     label: 'Bot Token',
     component: 'Input',
     componentProps: {
-      placeholder: '由 @BotFather 下发，形如 123456:ABC-DEF',
+      placeholder: '由 @BotFather 下发；编辑时留空表示不更换',
+      type: 'password',
       showPassword: true
     }
   },
@@ -154,12 +148,24 @@ const { setValues, getFormData, getElFormExpose } = formMethods
 
 const submit = async () => {
   const elForm = await getElFormExpose()
-  const valid = await elForm?.validate().catch((err) => {
-    console.log(err)
-  })
+  const valid = await elForm?.validate().catch(() => false)
   if (valid) {
     const formData = await getFormData()
-    return formData
+    const accountType =
+      props.actionType === 'edit' ? props.currentRow?.account_type : currentType.value
+    const apiHash = String(formData.api_hash || '').trim()
+    const botToken = String(formData.bot_token || '').trim()
+    return {
+      id: props.actionType === 'edit' ? props.currentRow?.id : undefined,
+      account_type: accountType,
+      name: String(formData.name || '').trim(),
+      phone: String(formData.phone || '').trim(),
+      api_id: formData.api_id || 0,
+      ...(apiHash ? { api_hash: apiHash } : {}),
+      ...(botToken ? { bot_token: botToken } : {}),
+      status: formData.status,
+      remark: formData.remark || ''
+    }
   }
 }
 
@@ -168,7 +174,16 @@ watch(
   (currentRow) => {
     if (!currentRow) return
     currentType.value = currentRow.account_type || 'tg'
-    setValues(currentRow)
+    setValues({
+      account_type: currentType.value,
+      name: currentRow.name || '',
+      phone: currentRow.phone || '',
+      api_id: currentRow.api_id || 0,
+      api_hash: props.actionType === 'edit' ? '' : currentRow.api_hash || '',
+      bot_token: props.actionType === 'edit' ? '' : currentRow.bot_token || '',
+      status: currentRow.status || '0',
+      remark: currentRow.remark || ''
+    })
   },
   { deep: true, immediate: true }
 )

@@ -21,14 +21,19 @@ import { GetTgBotAvatar } from '@/api/tgbotchat'
 import Write from './components/Write.vue'
 import BotChats from './components/BotChats.vue'
 
+let active = true
+let listGeneration = 0
+
 const { tableRegister, tableState, tableMethods } = useTable({
   fetchDataApi: async () => {
+    const generation = ++listGeneration
     const res = await GetTgAccountList({
       page_num: unref(page_num),
       page_size: unref(page_size),
       ...unref(searchParams),
       account_type: 'bot'
     })
+    if (!active || generation !== listGeneration) throw new Error('Discarded stale account list')
     return {
       list: res.data.list || [],
       total: res.data.total
@@ -73,6 +78,8 @@ watch(
 )
 
 onBeforeUnmount(() => {
+  active = false
+  listGeneration++
   avatarGeneration++
 })
 
@@ -111,6 +118,8 @@ const tableColumns = reactive<TableColumn[]>([
       default: (data: any) =>
         data.row.status === '0' ? (
           <ElTag type="success">正常</ElTag>
+        ) : data.row.status === '2' ? (
+          <ElTag type="warning">待核验</ElTag>
         ) : (
           <ElTag type="danger">停用</ElTag>
         )
@@ -155,7 +164,13 @@ const tableColumns = reactive<TableColumn[]>([
             >
               检测
             </BaseButton>
-            <BaseButton type="danger" size="small" class="ml-8px" onClick={() => delAction(row)}>
+            <BaseButton
+              type="danger"
+              size="small"
+              class="ml-8px"
+              loading={deletingIds.has(row.id)}
+              onClick={() => delAction(row)}
+            >
               删除
             </BaseButton>
           </>
@@ -182,13 +197,16 @@ const setSearchParams = (data: any) => {
 /** 批量检测 */
 const refreshLoading = ref(false)
 const refreshAll = async () => {
+  if (refreshLoading.value || checkingId.value) return
   refreshLoading.value = true
   try {
     const res = await RefreshTgAccountStatus()
-    if (res) {
+    if (res && active) {
       ElMessage.success(res.data.message || '检测完成')
-      getList()
+      await getList()
     }
+  } catch (error: any) {
+    if (active) ElMessage.error(error?.response?.data?.message || error?.message || '批量检测失败')
   } finally {
     refreshLoading.value = false
   }
@@ -197,17 +215,20 @@ const refreshAll = async () => {
 /** 单行检测状态 */
 const checkingId = ref('')
 const checkRow = async (row: any) => {
+  if (checkingId.value || refreshLoading.value) return
   checkingId.value = row.id
   try {
     const res = await CheckTgAccount({ id: row.id })
-    if (res) {
+    if (res && active) {
       if (res.data.status === '0') {
         ElMessage.success(res.data.message || '连接正常')
       } else {
         ElMessage.warning(res.data.message || '检测异常')
       }
-      getList()
+      await getList()
     }
+  } catch (error: any) {
+    if (active) ElMessage.error(error?.response?.data?.message || error?.message || '检测失败')
   } finally {
     checkingId.value = ''
   }
@@ -225,9 +246,13 @@ const actionType = ref<'add' | 'edit'>('add')
 const currentRow = ref<Partial<TgAccountType>>({})
 const writeRef = ref<any>()
 const saveLoading = ref(false)
+let dialogGeneration = 0
+watch(dialogVisible, () => dialogGeneration++, { flush: 'sync' })
 
 /** 打开新增/编辑弹窗 */
 const action = (row: Partial<TgAccountType>, type: 'add' | 'edit') => {
+  if (saveLoading.value) return
+  dialogGeneration++
   dialogTitle.value = type === 'edit' ? '编辑机器人' : '新增机器人'
   actionType.value = type
   currentRow.value = row
@@ -251,44 +276,61 @@ const addAction = () => {
 }
 
 const save = async () => {
-  const write = unref(writeRef)
-  const formData = await write?.submit()
-  if (!formData) return
-
+  if (saveLoading.value || !dialogVisible.value) return
+  const generation = dialogGeneration
+  const type = actionType.value
+  const id = currentRow.value.id
+  const isCurrent = () => active && generation === dialogGeneration
   saveLoading.value = true
   try {
-    if (actionType.value === 'edit') {
-      await EditTgAccount(formData)
+    const formData = await unref(writeRef)?.submit()
+    if (!formData || !isCurrent()) return
+    if (type === 'edit') {
+      await EditTgAccount({ ...formData, id: id as string })
+      if (!active) return
       ElMessage.success('修改成功')
-      if (formData.id) {
-        delete avatars.value[formData.id]
-        avatarErrors.delete(formData.id)
+      if (id) {
+        delete avatars.value[id]
+        avatarErrors.delete(id)
       }
     } else {
       await AddTgAccount(formData)
+      if (!active) return
       ElMessage.success('新增成功')
     }
-    dialogVisible.value = false
-    getList()
+    if (isCurrent()) dialogVisible.value = false
+    await getList()
+  } catch (error: any) {
+    if (active) ElMessage.error(error?.response?.data?.message || error?.message || '保存失败')
   } finally {
     saveLoading.value = false
   }
 }
 
-const delAction = (row: TgAccountType) => {
-  ElMessageBox.confirm('确认删除该账号吗？删除后不可恢复。', '删除账号', {
-    confirmButtonText: '确定',
-    cancelButtonText: '取消',
-    type: 'warning'
-  })
-    .then(async () => {
-      await DelTgAccount({ id: row.id })
-      ElMessage.success('删除成功')
-      getList()
-    })
-    .catch(() => {
-      ElMessage({ type: 'info', message: '已取消' })
-    })
+const deletingIds = reactive(new Set<string>())
+const delAction = async (row: TgAccountType) => {
+  if (deletingIds.has(row.id)) return
+  deletingIds.add(row.id)
+  try {
+    try {
+      await ElMessageBox.confirm('确认删除该账号吗？删除后不可恢复。', '删除账号', {
+        confirmButtonText: '确定',
+        cancelButtonText: '取消',
+        type: 'warning'
+      })
+    } catch {
+      return
+    }
+    if (!active) return
+    await DelTgAccount({ id: row.id })
+    if (!active) return
+    ElMessage.success('删除成功')
+    await getList()
+  } catch (error: any) {
+    if (active) ElMessage.error(error?.response?.data?.message || error?.message || '删除失败')
+  } finally {
+    deletingIds.delete(row.id)
+  }
 }
 </script>
 
@@ -312,9 +354,15 @@ const delAction = (row: TgAccountType) => {
     />
     <BotChats ref="chatsRef" />
     <Dialog v-model="dialogVisible" :title="dialogTitle" max-height="600px">
-      <Write ref="writeRef" :current-row="currentRow" :action-type="actionType" />
+      <Write
+        v-if="dialogVisible"
+        ref="writeRef"
+        :key="[actionType, currentRow.id || 'new'].join(':')"
+        :current-row="currentRow"
+        :action-type="actionType"
+      />
       <template #footer>
-        <BaseButton @click="dialogVisible = false">取消</BaseButton>
+        <BaseButton :disabled="saveLoading" @click="dialogVisible = false">取消</BaseButton>
         <BaseButton type="primary" :loading="saveLoading" @click="save">确定</BaseButton>
       </template>
     </Dialog>

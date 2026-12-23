@@ -7,7 +7,7 @@ export enum TgLoginApi {
   Profile = '/tg/login/profile'
 }
 
-export type LoginMethod = 'phone' | 'qr' | 'session'
+export type LoginMethod = 'phone' | 'qr'
 
 export interface TgLoginParams {
   id: string
@@ -16,7 +16,6 @@ export interface TgLoginParams {
   code?: string
   password?: string
   qr_token?: string
-  session_data?: string
 }
 
 export interface TgLoginResult {

@@ -9,7 +9,18 @@ import {
   ElEmpty,
   ElCard
 } from 'element-plus'
-import { defineComponent, PropType, ref, computed, unref, watch, onMounted } from 'vue'
+import {
+  defineComponent,
+  PropType,
+  ref,
+  shallowRef,
+  reactive,
+  triggerRef,
+  computed,
+  unref,
+  watch,
+  onMounted
+} from 'vue'
 import { propTypes } from '@/utils/propTypes'
 import { setIndex } from './helper'
 import type { TableProps, TableColumn, Pagination, TableSetProps } from './types'
@@ -38,7 +49,7 @@ export default defineComponent({
     },
     // 是否展示分页
     pagination: {
-      type: Object as PropType<Pagination>,
+      type: [Object, Boolean] as PropType<Pagination | false>,
       default: (): Pagination | undefined => undefined
     },
     // 仅对 type=selection 的列有效，类型为 Boolean，为 true 则会在数据更新之后保留之前选中的数据（需指定 row-key）
@@ -227,9 +238,7 @@ export default defineComponent({
     const currentPageRef = ref(props.currentPage)
 
     // useTable传入的props
-    const outsideProps = ref<TableProps>({})
-
-    const mergeProps = ref<TableProps>({})
+    const mergeProps = shallowRef<TableProps>({})
 
     const getProps = computed(() => {
       const propsObj = { ...props }
@@ -238,8 +247,11 @@ export default defineComponent({
     })
 
     const setProps = (props: TableProps = {}) => {
-      mergeProps.value = Object.assign(unref(mergeProps), props)
-      outsideProps.value = { ...props } as any
+      mergeProps.value = {
+        ...mergeProps.value,
+        ...props,
+        ...(props.columns ? { columns: reactive(props.columns) } : {})
+      }
     }
 
     const setColumn = (columnProps: TableSetProps[], columnsChildren?: TableColumn[]) => {
@@ -253,6 +265,7 @@ export default defineComponent({
           }
         }
       }
+      triggerRef(mergeProps)
     }
 
     const addColumn = (column: TableColumn, index?: number) => {
@@ -262,6 +275,7 @@ export default defineComponent({
       } else {
         columns.push(column)
       }
+      triggerRef(mergeProps)
     }
 
     const delColumn = (field: string) => {
@@ -269,6 +283,7 @@ export default defineComponent({
       const index = columns.findIndex((item) => item.field === field)
       if (index > -1) {
         columns.splice(index, 1)
+        triggerRef(mergeProps)
       }
     }
 

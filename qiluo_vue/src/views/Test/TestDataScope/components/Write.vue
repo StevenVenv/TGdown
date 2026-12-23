@@ -1,14 +1,9 @@
 <script setup lang="tsx">
-import { Form, FormSchema, CheckboxOption } from '@/components/Form'
+import { Form, FormSchema } from '@/components/Form'
 import { useForm } from '@/hooks/web/useForm'
-import { PropType, reactive, watch, ref, unref, nextTick } from 'vue'
+import { PropType, reactive, watch, ref } from 'vue'
 import { useValidator } from '@/hooks/web/useValidator'
 import { useI18n } from '@/hooks/web/useI18n'
-import { ElTree, ElCheckboxButton, CheckboxValueType } from 'element-plus'
-import { GetMenuList } from '@/api/menu'
-import { eachTree } from '@/utils/tree'
-import { get_role_menus_api, get_role_depts } from '@/api/role'
-import { GetDeptTree } from '@/api/department'
 const { t } = useI18n()
 
 const { required } = useValidator()
@@ -64,10 +59,7 @@ const rules = reactive({
 })
 
 const { formRegister, formMethods } = useForm()
-const { setValues, getFormData, getElFormExpose, delSchema, addSchema } = formMethods
-
-const treeData = ref([])
-const treeDeptData = ref([])
+const { setValues, getFormData, getElFormExpose } = formMethods
 
 const submit = async () => {
   const elForm = await getElFormExpose()

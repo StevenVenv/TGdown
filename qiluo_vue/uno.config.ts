@@ -1,50 +1,37 @@
 import { defineConfig, toEscapedSelector as e, presetUno, presetIcons } from 'unocss'
+import { lookupCollection } from '@iconify/json'
 import transformerVariantGroup from '@unocss/transformer-variant-group'
-import { loadEnv } from 'vite'
 import { ICON_PREFIX } from './src/constants'
 
-const root = process.cwd()
-
-const createPresetIcons = () => {
-  const isBuild = !!process.argv[4]
-  let env = {} as any
-  if (!isBuild) {
-    env = loadEnv(process.argv[3], root)
-  } else {
-    env = loadEnv(process.argv[4], root)
-  }
-  // @ts-ignore
-  if (env.VITE_USE_ONLINE_ICON === 'true') {
-    return []
-  } else {
-    return [
-      presetIcons({
-        autoInstall: false,
-        prefix: ICON_PREFIX
-      })
-    ]
-  }
+// IconPicker 的数千个图标同时请求同一图标集。首次读取尚未完成时也复用它。
+const lazyCollection = (name: string) => {
+  let pending: ReturnType<typeof lookupCollection> | undefined
+  return () => (pending ??= lookupCollection(name))
 }
 
-export default defineConfig({
-  // ...UnoCSS options
-  rules: [
-    [
-      /^overflow-ellipsis$/,
-      ([], { rawSelector }) => {
-        const selector = e(rawSelector)
-        return `
+export const createUnoConfig = (onlineIcons = false) =>
+  defineConfig({
+    // 登录页只需主题和语言图标。菜单和图标选择器按需引入完整离线图标库。
+    postprocess(util) {
+      if (/^\.vi-(ep|ant-design|tdesign)\\:/.test(util.selector)) util.layer = 'catalog'
+    },
+    rules: [
+      [
+        /^overflow-ellipsis$/,
+        ([], { rawSelector }) => {
+          const selector = e(rawSelector)
+          return `
 ${selector} {
   text-overflow: ellipsis;
 }
 `
-      }
-    ],
-    [
-      /^custom-hover$/,
-      ([], { rawSelector }) => {
-        const selector = e(rawSelector)
-        return `
+        }
+      ],
+      [
+        /^custom-hover$/,
+        ([], { rawSelector }) => {
+          const selector = e(rawSelector)
+          return `
 ${selector} {
   display: flex;
   height: 100%;
@@ -61,13 +48,13 @@ ${selector}:hover {
   background-color: var(--el-bg-color-overlay);
 }
 `
-      }
-    ],
-    [
-      /^layout-border__left$/,
-      ([], { rawSelector }) => {
-        const selector = e(rawSelector)
-        return `
+        }
+      ],
+      [
+        /^layout-border__left$/,
+        ([], { rawSelector }) => {
+          const selector = e(rawSelector)
+          return `
 ${selector}:before {
   content: "";
   position: absolute;
@@ -79,13 +66,13 @@ ${selector}:before {
   z-index: 3;
 }
 `
-      }
-    ],
-    [
-      /^layout-border__right$/,
-      ([], { rawSelector }) => {
-        const selector = e(rawSelector)
-        return `
+        }
+      ],
+      [
+        /^layout-border__right$/,
+        ([], { rawSelector }) => {
+          const selector = e(rawSelector)
+          return `
 ${selector}:after {
   content: "";
   position: absolute;
@@ -97,13 +84,13 @@ ${selector}:after {
   z-index: 3;
 }
 `
-      }
-    ],
-    [
-      /^layout-border__top$/,
-      ([], { rawSelector }) => {
-        const selector = e(rawSelector)
-        return `
+        }
+      ],
+      [
+        /^layout-border__top$/,
+        ([], { rawSelector }) => {
+          const selector = e(rawSelector)
+          return `
 ${selector}:before {
   content: "";
   position: absolute;
@@ -115,13 +102,13 @@ ${selector}:before {
   z-index: 3;
 }
 `
-      }
-    ],
-    [
-      /^layout-border__bottom$/,
-      ([], { rawSelector }) => {
-        const selector = e(rawSelector)
-        return `
+        }
+      ],
+      [
+        /^layout-border__bottom$/,
+        ([], { rawSelector }) => {
+          const selector = e(rawSelector)
+          return `
 ${selector}:after {
   content: "";
   position: absolute;
@@ -133,14 +120,31 @@ ${selector}:after {
   z-index: 3;
 }
 `
+        }
+      ]
+    ],
+    presets: [
+      presetUno({ dark: 'class', attributify: false }),
+      ...(onlineIcons
+        ? []
+        : [
+            presetIcons({
+              autoInstall: false,
+              prefix: ICON_PREFIX,
+              collections: {
+                ep: lazyCollection('ep'),
+                'ant-design': lazyCollection('ant-design'),
+                tdesign: lazyCollection('tdesign')
+              }
+            })
+          ])
+    ],
+    transformers: [transformerVariantGroup()],
+    content: {
+      pipeline: {
+        include: [/\.(vue|svelte|[jt]sx|mdx?|astro|elm|php|phtml|html|ts)($|\?)/]
       }
-    ]
-  ],
-  presets: [presetUno({ dark: 'class', attributify: false }), ...createPresetIcons()],
-  transformers: [transformerVariantGroup()],
-  content: {
-    pipeline: {
-      include: [/\.(vue|svelte|[jt]sx|mdx?|astro|elm|php|phtml|html|ts)($|\?)/]
     }
-  }
-})
+  })
+
+export default createUnoConfig()

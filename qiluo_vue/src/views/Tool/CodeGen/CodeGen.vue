@@ -2,8 +2,7 @@
 import { ref, computed, reactive, watch } from 'vue'
 import { ScanEntities, GenerateCode, SaveFieldConfig, LoadFieldConfig } from '@/api/codegen'
 import type { FieldConfig } from '@/api/codegen'
-import { useI18n } from '@/hooks/web/useI18n'
-import { Table, TableColumn } from '@/components/Table'
+import { Table } from '@/components/Table'
 import { ContentWrap } from '@/components/ContentWrap'
 import { BaseButton } from '@/components/Button'
 import {
@@ -20,8 +19,7 @@ import {
   ElTabs,
   ElTabPane,
   ElInputNumber,
-  ElInput,
-  ElTooltip
+  ElInput
 } from 'element-plus'
 import { Dialog } from '@/components/Dialog'
 import { CodeEditor } from '@/components/CodeEditor'
@@ -29,8 +27,6 @@ import { Search } from '@/components/Search'
 import { FormSchema } from '@/components/Form'
 import JSZip from 'jszip'
 import { saveAs } from 'file-saver'
-
-const { t } = useI18n()
 
 interface EntityField {
   name: string
@@ -47,6 +43,7 @@ interface EntityField {
   component_override: string | null
   sortable: boolean
   sort_order: string
+  sort_priority?: number
   fk_field: string | null
   // 关联字段
   has_relation: boolean
@@ -378,39 +375,6 @@ const handleConfirmGenerate = async () => {
     generateLoading.value = false
   }
 }
-
-// 创建文件树
-const fileTree = computed(() => {
-  if (!generatedResult.value) return []
-  const files = generatedResult.value.files
-  const tree: { label: string; children: { path: string; name: string }[] }[] = []
-
-  for (const file of files) {
-    const parts = file.path.split('/')
-    if (parts.length >= 2) {
-      const dir = parts.slice(0, -1).join('/')
-      const name = parts[parts.length - 1]
-      let folder = tree.find((f) => f.label === dir)
-      if (!folder) {
-        folder = { label: dir, children: [] }
-        tree.push(folder)
-      }
-      folder.children.push({ path: file.path, name })
-    } else {
-      let folder = tree.find((f) => f.label === '/')
-      if (!folder) {
-        folder = { label: '/', children: [] }
-        tree.push(folder)
-      }
-      folder.children.push({ path: file.path, name: parts[0] })
-    }
-  }
-
-  return tree
-})
-
-// 展开文件树
-const expandedTreeItems = ref<string[]>([])
 
 const handleScan = async () => {
   loading.value = true

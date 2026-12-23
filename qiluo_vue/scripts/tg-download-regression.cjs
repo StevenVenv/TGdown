@@ -1,0 +1,777 @@
+const fs = require('node:fs')
+const vm = require('node:vm')
+const assert = require('node:assert/strict')
+const { createRequire } = require('node:module')
+const appRequire = createRequire(require('node:path').resolve(__dirname, '../package.json'))
+const vue = appRequire('vue')
+const compiler = appRequire('@vue/compiler-sfc')
+const ts = appRequire('typescript')
+const file = require('node:path').resolve(__dirname, '../src/views/Tg/Download/Download.vue')
+const source = fs.readFileSync(file, 'utf8')
+const descriptor = compiler.parse(source, { filename: file }).descriptor
+const content = compiler.compileScript(descriptor, { id: 'download-regression' }).content
+const compiled = ts.transpileModule(content, {
+  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS }
+}).outputText
+const deferred = () => {
+  let resolve, reject
+  const promise = new Promise((yes, no) => {
+    resolve = yes
+    reject = no
+  })
+  return { promise, resolve, reject }
+}
+const list = (items) => ({ data: { list: items } })
+const task = (id, monitor = true) => ({ task_id: id, monitor, status: 'pending' })
+const template = (id, rules) => ({ id, name: id, initial_limit: 45, order: 'asc', rules })
+const tick = () => new Promise((resolve) => setImmediate(resolve))
+const tests = []
+async function test(name, callback) {
+  await callback()
+  tests.push(name)
+}
+function harness(overrides = {}, query = {}) {
+  const mounted = [],
+    activated = [],
+    deactivated = [],
+    unmounted = [],
+    messages = [],
+    calls = []
+  const intervals = new Map()
+  const events = new EventTarget()
+  let timerId = 0
+  const api = {
+    GetTgAccountList: async ({ account_type }) =>
+      list([{ id: account_type === 'bot' ? 'bot-current' : 'account-current' }]),
+    GetTgDownloadTasks: async () => list([]),
+    GetTgDownloadTemplates: async () => list([]),
+    GetTgGroups: async ({ id }) => {
+      calls.push(['groups', id])
+      return { data: [{ peer_id: id + '-group', chat_type: 'channel', title: id }] }
+    },
+    GetTgGroupAvatar: async () => ({ data: '' }),
+    GetTgBotChatList: async () => list([]),
+    GetTgDownloadTaskDetail: async ({ task_id }) => ({
+      data: { task: task(task_id), records: [] }
+    }),
+    CreateTgDownloadTask: async (payload) => {
+      calls.push(['create', payload])
+      return { data: task('created', payload.monitor) }
+    },
+    DeleteTgDownloadTask: async () => ({}),
+    PauseTgDownloadTask: async () => ({}),
+    ResumeTgDownloadTask: async () => ({}),
+    ...overrides
+  }
+  const module = { exports: {} }
+  const scope = vue.effectScope()
+  const imports = (id) => {
+    if (id === 'vue')
+      return {
+        ...vue,
+        onMounted: (cb) => mounted.push(cb),
+        onActivated: (cb) => activated.push(cb),
+        onDeactivated: (cb) => deactivated.push(cb),
+        onUnmounted: (cb) => unmounted.push(cb)
+      }
+    if (id === 'vue-router')
+      return { useRouter: () => ({ currentRoute: vue.ref({ query }), push() {} }) }
+    if (id === 'element-plus')
+      return {
+        ElMessage: new Proxy({}, { get: (_, key) => (message) => messages.push([key, message]) }),
+        ElMessageBox: { confirm: overrides.confirm || (async () => undefined) }
+      }
+    if (id.startsWith('@/api/')) return api
+    if (id.startsWith('@/components/')) return {}
+    throw new Error('Unexpected import ' + id)
+  }
+  vm.runInNewContext(
+    compiled,
+    {
+      require: imports,
+      exports: module.exports,
+      module,
+      document: events,
+      window: {
+        setInterval(cb, ms) {
+          assert.equal(ms, 5000)
+          intervals.set(++timerId, cb)
+          return timerId
+        },
+        clearInterval: (id) => intervals.delete(id)
+      },
+      console,
+      setTimeout,
+      clearTimeout
+    },
+    { filename: file }
+  )
+  const state = scope.run(() => module.exports.default.setup({}, { expose() {} }))
+  return {
+    state,
+    messages,
+    calls,
+    mounted,
+    activate: () => activated.forEach((cb) => cb()),
+    deactivate: () => deactivated.forEach((cb) => cb()),
+    intervals,
+    setHidden(hidden) {
+      events.hidden = hidden
+      events.dispatchEvent(new Event('visibilitychange'))
+    },
+    unmount() {
+      unmounted.forEach((cb) => cb())
+      scope.stop()
+    }
+  }
+}
+;(async () => {
+  await test('poll only visible active tasks and skip in-flight reads on return', async () => {
+    const pending = deferred()
+    let reads = 0
+    const h = harness({
+      GetTgDownloadTasks: async () => (++reads === 2 ? pending.promise : list([]))
+    })
+    h.mounted.forEach((cb) => cb())
+    await tick()
+    h.activate()
+    assert.equal(reads, 1)
+    assert.equal(h.intervals.size, 1)
+    h.intervals.forEach((cb) => cb())
+    h.setHidden(true)
+    assert.equal(h.intervals.size, 0)
+    h.setHidden(false)
+    h.intervals.forEach((cb) => cb())
+    assert.equal(reads, 2)
+    pending.resolve(list([task('updated')]))
+    await tick()
+    assert.equal(h.state.tasks.value[0].task_id, 'updated')
+    h.setHidden(true)
+    h.setHidden(false)
+    await tick()
+    assert.equal(reads, 3)
+    h.deactivate()
+    h.setHidden(true)
+    h.setHidden(false)
+    assert.equal(h.intervals.size, 0)
+    assert.equal(reads, 3)
+    h.activate()
+    await tick()
+    assert.equal(reads, 4)
+    h.unmount()
+    h.setHidden(false)
+    assert.equal(h.intervals.size, 0)
+    assert.equal(reads, 4)
+  })
+  await test('cover receipts distinguish uploaded images, skipped files and legacy IDs', async () => {
+    const h = harness()
+    h.state.detailTask.value = { rules: { publish_mode: 'cover_reply' } }
+    const image = { media_type: 'image', cover_published: true }
+    const label = h.state.publishReceiptLabel
+    assert.equal(label(image), '未单独发布')
+    assert.equal(label({ ...image, published_message_ids: [8] }), '历史封面，待核对')
+    assert.equal(label({ ...image, cover_image_confirmed: true, published_message_ids: [9] }), '9')
+    assert.equal(label({ ...image, media_type: 'video' }), '仅确认封面或标题')
+    assert.equal(label({ ...image, media_type: 'video', publish_in_progress: true }), '待核对')
+    h.unmount()
+  })
+  await test('template links load each list once and manual reopen refreshes the lists', async () => {
+    const reads = { tg: 0, bot: 0, templates: 0, tasks: 0, groups: 0, avatars: 0 }
+    const h = harness(
+      {
+        GetTgAccountList: async ({ account_type }) => {
+          reads[account_type]++
+          return list([{ id: account_type }])
+        },
+        GetTgDownloadTasks: async () => {
+          reads.tasks++
+          return list([])
+        },
+        GetTgDownloadTemplates: async () => {
+          reads.templates++
+          return list([template('history', { download_mode: 'history' })])
+        },
+        GetTgGroups: async () => {
+          reads.groups++
+          return { data: [{ peer_id: '1', chat_type: 'channel' }] }
+        },
+        GetTgGroupAvatar: async () => {
+          reads.avatars++
+          return { data: 'avatar' }
+        }
+      },
+      { template_id: 'history' }
+    )
+    h.mounted.forEach((cb) => cb())
+    await tick()
+    assert.deepEqual(reads, { tg: 1, bot: 1, templates: 1, tasks: 1, groups: 1, avatars: 1 })
+    assert.equal(h.state.selectedTemplateId.value, 'history')
+    assert.equal(h.state.taskGroups.value[0].avatar_data_url, 'avatar')
+    assert.equal(h.state.uploadGroups.value[0].avatar_data_url, 'avatar')
+    h.state.taskDialogVisible.value = false
+    await h.state.openTaskDialog()
+    assert.deepEqual(reads, { tg: 2, bot: 2, templates: 2, tasks: 1, groups: 2, avatars: 1 })
+    h.unmount()
+  })
+  await test('old group requests cannot be reused by the next dialog or remove its requests', async () => {
+    const old = deferred()
+    const current = deferred()
+    let count = 0
+    const h = harness({ GetTgGroups: () => (++count === 1 ? old.promise : current.promise) })
+    const s = h.state
+    const first = s.openTaskDialog()
+    await tick()
+    s.taskDialogVisible.value = false
+    const second = s.openTaskDialog()
+    await tick()
+    old.resolve({ data: [{ peer_id: 'stale', chat_type: 'channel' }] })
+    await first
+    assert.equal(s.taskGroups.value.length, 0)
+    const same = s.loadUploadGroups()
+    assert.equal(count, 2)
+    current.resolve({ data: [{ peer_id: 'current', chat_type: 'channel' }] })
+    await Promise.all([second, same])
+    assert.equal(s.taskGroupKey.value, 'current:channel')
+    assert.equal(s.targetGroupKey.value, 'current:channel')
+    h.unmount()
+  })
+  await test('group and avatar requests can retry and never cross accounts', async () => {
+    let groups = 0
+    let avatars = 0
+    const h = harness({
+      GetTgGroups: async () => {
+        if (++groups === 1) throw new Error('group unavailable')
+        return { data: [{ peer_id: 'same', chat_type: 'channel' }] }
+      },
+      GetTgGroupAvatar: async ({ id }) => {
+        if (++avatars === 1) throw new Error('avatar unavailable')
+        return { data: 'avatar-' + id }
+      }
+    })
+    const s = h.state
+    await s.openTaskDialog()
+    assert.equal(groups, 1)
+    await Promise.all([s.loadTaskGroups(), s.loadUploadGroups()])
+    await tick()
+    assert.equal(avatars, 1)
+    await Promise.all([s.handleTaskAccountChange('a'), s.handleUploadAccountChange('b')])
+    await tick()
+    assert.equal(groups, 4)
+    assert.equal(s.taskGroups.value[0].avatar_data_url, 'avatar-a')
+    assert.equal(s.uploadGroups.value[0].avatar_data_url, 'avatar-b')
+    await s.handleTaskAccountChange('account-current')
+    await tick()
+    assert.equal(s.taskGroups.value[0].avatar_data_url, 'avatar-account-current')
+    h.unmount()
+  })
+  await test('slow initial tasks cannot reopen a manually dismissed template dialog', async () => {
+    const tasks = deferred()
+    const h = harness({ GetTgDownloadTasks: () => tasks.promise }, { template_id: 'history' })
+    h.mounted.forEach((cb) => cb())
+    await tick()
+    await h.state.openTaskDialog()
+    h.state.taskDialogVisible.value = false
+    tasks.resolve(list([]))
+    await tick()
+    assert.equal(h.state.taskDialogVisible.value, false)
+    h.unmount()
+  })
+  await test('reply and album lookups stay correct when detail records change', async () => {
+    const h = harness()
+    const s = h.state
+    s.detailRecords.value = [
+      { message_id: 1, grouped_id: 'pair' },
+      { message_id: 2, grouped_id: 'pair', reply_to_message_id: 1 },
+      { message_id: 3, grouped_id: 'single', reply_to_message_id: 4 }
+    ]
+    assert.equal(s.albumGroupSize('pair'), 2)
+    assert.equal(s.albumGroupSize('single'), 1)
+    assert.equal(s.replyRelations.value[0].target.message_id, 1)
+    assert.equal(s.replyRelations.value[1].target, undefined)
+    s.detailRecords.value = [{ message_id: 4 }]
+    assert.equal(s.replyTargetExists(1), false)
+    assert.equal(s.replyTargetExists(4), true)
+    assert.equal(s.replyRelations.value.length, 0)
+    h.unmount()
+  })
+  await test('task load failures preserve rows and successful retries clear the error', async () => {
+    let fail = false
+    const h = harness({
+      GetTgDownloadTasks: async () => {
+        if (fail) throw new Error('任务读取失败')
+        return list([task('saved')])
+      }
+    })
+    const s = h.state
+    await s.loadTasks()
+    fail = true
+    await s.loadTasks()
+    assert.equal(s.tasksError.value, '任务读取失败')
+    assert.equal(s.tasks.value[0].task_id, 'saved')
+    fail = false
+    await s.loadTasks()
+    assert.equal(s.tasksError.value, '')
+    h.unmount()
+  })
+  await test('account and template load failures remain independent and recover separately', async () => {
+    let failAccounts = true
+    let failTemplates = true
+    const h = harness({
+      GetTgAccountList: async () => {
+        if (failAccounts) throw new Error('账号读取失败')
+        return list([])
+      },
+      GetTgDownloadTemplates: async () => {
+        if (failTemplates) throw new Error('模板读取失败')
+        return list([])
+      }
+    })
+    const s = h.state
+    await s.loadAccounts()
+    await s.loadTemplates()
+    assert.equal(s.accountsError.value, '账号读取失败')
+    assert.equal(s.templatesError.value, '模板读取失败')
+    failAccounts = false
+    await s.loadAccounts()
+    assert.equal(s.accountsError.value, '')
+    assert.equal(s.templatesError.value, '模板读取失败')
+    failTemplates = false
+    await s.loadTemplates()
+    assert.equal(s.templatesError.value, '')
+    h.unmount()
+  })
+  await test('existing search matches account names, translated status and template names', async () => {
+    const h = harness()
+    const s = h.state
+    s.accounts.value = [{ id: 'account-a', name: '资料账号' }]
+    s.tasks.value = [
+      {
+        ...task('running-a'),
+        account_id: 'account-a',
+        status: 'running',
+        template_name: '视频归档'
+      },
+      { ...task('done-b'), account_id: 'account-b', status: 'completed', template_name: '图片备份' }
+    ]
+    s.taskSearch.value = '资料账号'
+    assert.equal(s.filteredTasks.value.map((row) => row.task_id).join(','), 'running-a')
+    s.taskSearch.value = '执行中'
+    assert.equal(s.filteredTasks.value.map((row) => row.task_id).join(','), 'running-a')
+    s.taskSearch.value = '视频归档'
+    assert.equal(s.filteredTasks.value.map((row) => row.task_id).join(','), 'running-a')
+    s.taskSearch.value = '  '
+    assert.equal(s.filteredTasks.value.length, 2)
+    h.unmount()
+  })
+  await test('bot target responses cannot overwrite the current bot selection', async () => {
+    const old = deferred(),
+      current = deferred()
+    const h = harness({
+      GetTgBotChatList: ({ bot_id }) => (bot_id === 'old' ? old.promise : current.promise)
+    })
+    const s = h.state
+    s.taskDialogVisible.value = true
+    const a = s.handleTaskBotChange('old')
+    const b = s.handleTaskBotChange('current')
+    current.resolve(list([{ chat_id: 'current-chat', chat_type: 'channel' }]))
+    await b
+    old.resolve(list([{ chat_id: 'old-chat', chat_type: 'channel' }]))
+    await a
+    assert.equal(s.selectedTargetChatId.value, 'current-chat')
+    assert.equal(s.targetChats.value[0].chat_id, 'current-chat')
+    h.unmount()
+  })
+  await test('a stale bot request does not clear the new loading state', async () => {
+    const old = deferred(),
+      current = deferred()
+    const h = harness({
+      GetTgBotChatList: ({ bot_id }) => (bot_id === 'old' ? old.promise : current.promise)
+    })
+    const s = h.state
+    s.taskDialogVisible.value = true
+    const a = s.handleTaskBotChange('old')
+    const b = s.handleTaskBotChange('current')
+    old.resolve(list([{ chat_id: 'old-chat', chat_type: 'channel' }]))
+    await a
+    assert.equal(s.targetChatsLoading.value, true)
+    current.resolve(list([{ chat_id: 'current-chat', chat_type: 'channel' }]))
+    await b
+    assert.equal(s.targetChatsLoading.value, false)
+    h.unmount()
+  })
+  await test('closing creation invalidates outstanding bot selections', async () => {
+    const pending = deferred()
+    const h = harness({ GetTgBotChatList: () => pending.promise })
+    const s = h.state
+    s.taskDialogVisible.value = true
+    const result = s.handleTaskBotChange('bot')
+    s.taskDialogVisible.value = false
+    pending.resolve(list([{ chat_id: 'closed-chat', chat_type: 'channel' }]))
+    await result
+    assert.equal(s.selectedTargetChatId.value, '')
+    assert.equal(s.targetChats.value.length, 0)
+    assert.equal(s.targetChatsLoading.value, false)
+    h.unmount()
+  })
+  await test('task details ignore previously opened task responses', async () => {
+    const old = deferred(),
+      current = deferred()
+    const h = harness({
+      GetTgDownloadTaskDetail: ({ task_id }) => (task_id === 'old' ? old.promise : current.promise)
+    })
+    const s = h.state
+    const a = s.openTaskDetail(task('old'))
+    const b = s.openTaskDetail(task('current'))
+    current.resolve({ data: { task: task('current'), records: [{ message_id: 2 }] } })
+    await b
+    old.resolve({ data: { task: task('old'), records: [{ message_id: 1 }] } })
+    await a
+    assert.equal(s.detailTask.value.task_id, 'current')
+    assert.equal(s.detailRecords.value[0].message_id, 2)
+    h.unmount()
+  })
+  await test('closing detail drops the old album and reply chain before a quick reopen', async () => {
+    const late = deferred()
+    const h = harness({
+      GetTgDownloadTaskDetail: async ({ task_id }) => {
+        if (task_id === 'late') return late.promise
+        const records =
+          task_id === 'old'
+            ? [
+                { message_id: 1, grouped_id: 'pair' },
+                { message_id: 2, grouped_id: 'pair', reply_to_message_id: 1 }
+              ]
+            : [{ message_id: 3 }]
+        return { data: { task: task(task_id), records } }
+      }
+    })
+    const s = h.state
+    await s.openTaskDetail(task('old'))
+    s.filterByAlbum('pair')
+    assert.equal(s.visibleDetailRecords.value.length, 2)
+    assert.equal(s.albumGroupSize('pair'), 2)
+    assert.equal(s.replyRelations.value[0].target.message_id, 1)
+    s.detailDialogVisible.value = false
+    assert.equal(s.detailTask.value, null)
+    assert.equal(s.detailRecords.value.length, 0)
+    assert.equal(s.detailRelationFilter.value, null)
+    assert.equal(s.replyTargetExists(1), false)
+    assert.equal(s.albumGroups.value.length, 0)
+    assert.equal(s.replyRelations.value.length, 0)
+    const oldRead = s.openTaskDetail(task('late'))
+    s.detailDialogVisible.value = false
+    await s.openTaskDetail(task('new'))
+    late.resolve({ data: { task: task('late'), records: [{ message_id: 99 }] } })
+    await oldRead
+    assert.equal(s.detailTask.value.task_id, 'new')
+    assert.equal(s.visibleDetailRecords.value[0].message_id, 3)
+    assert.equal(s.replyTargetExists(99), false)
+    h.unmount()
+  })
+  await test('closing task details invalidates pending records', async () => {
+    const pending = deferred()
+    const h = harness({ GetTgDownloadTaskDetail: () => pending.promise })
+    const s = h.state
+    const result = s.openTaskDetail(task('closed'))
+    s.detailDialogVisible.value = false
+    pending.resolve({ data: { task: task('closed'), records: [{ message_id: 1 }] } })
+    await result
+    assert.equal(s.detailRecords.value.length, 0)
+    assert.equal(s.detailLoading.value, false)
+    h.unmount()
+  })
+  await test('creation selects refreshed accounts and route template', async () => {
+    const h = harness(
+      {
+        GetTgDownloadTemplates: async () =>
+          list([template('history', { download_mode: 'history', publish_mode: 'none' })])
+      },
+      { template_id: 'history' }
+    )
+    const s = h.state
+    s.accounts.value = [{ id: 'removed-account' }]
+    const result = s.openTaskDialog()
+    assert.equal(s.taskDialogInitializing.value, true)
+    assert.equal(s.taskAccountId.value, '')
+    assert.equal(s.canCreateTask.value, false)
+    await result
+    assert.equal(s.taskAccountId.value, 'account-current')
+    assert.equal(s.selectedTemplateId.value, 'history')
+    assert.equal(s.taskLimit.value, 45)
+    assert.equal(s.taskMonitors.value, false)
+    assert.equal(s.taskDialogInitializing.value, false)
+    assert.ok(
+      h.calls.filter(([name]) => name === 'groups').every(([, id]) => id === 'account-current')
+    )
+    h.unmount()
+  })
+  await test('closing during initialization prevents later group requests', async () => {
+    const pending = deferred()
+    const h = harness({ GetTgAccountList: () => pending.promise })
+    const s = h.state
+    const result = s.openTaskDialog()
+    s.taskDialogVisible.value = false
+    pending.resolve(list([{ id: 'late-account' }]))
+    await result
+    assert.equal(s.taskAccountId.value, '')
+    assert.equal(h.calls.length, 0)
+    assert.equal(s.taskDialogInitializing.value, false)
+    h.unmount()
+  })
+  await test('reopening creation keeps the latest initialization results', async () => {
+    const pending = deferred()
+    let requests = 0
+    const h = harness({
+      GetTgAccountList: async ({ account_type }) =>
+        ++requests <= 2 ? pending.promise : list([{ id: account_type + '-new' }])
+    })
+    const s = h.state
+    const old = s.openTaskDialog()
+    s.taskDialogVisible.value = false
+    const current = s.openTaskDialog()
+    await current
+    pending.resolve(list([{ id: 'old-account' }]))
+    await old
+    assert.equal(s.taskAccountId.value, 'tg-new')
+    assert.equal(s.selectedBotId.value, 'bot-new')
+    assert.ok(h.calls.filter(([name]) => name === 'groups').every(([, id]) => id === 'tg-new'))
+    h.unmount()
+  })
+  await test('preview-only Bot tasks include the bot and omit main publication targets', async () => {
+    const h = harness({
+      GetTgDownloadTemplates: async () =>
+        list([
+          template('preview', {
+            download_mode: 'history',
+            publish_mode: 'none',
+            preview_enabled: true,
+            upload_mode: 'bot'
+          })
+        ])
+    })
+    const s = h.state
+    await s.openTaskDialog('preview')
+    assert.equal(s.templatePublishes.value, false)
+    assert.equal(s.templateNeedsUpload.value, true)
+    assert.equal(s.canCreateTask.value, true)
+    await s.createTask()
+    const [, payload] = h.calls.find(([name]) => name === 'create')
+    assert.equal(payload.bot_id, 'bot-current')
+    assert.equal(payload.target_chat_id, undefined)
+    assert.equal(payload.monitor, false)
+    assert.ok(
+      h.messages.some(
+        ([type, message]) => type === 'success' && message === '历史媒体下载任务已创建'
+      )
+    )
+    h.unmount()
+  })
+  await test('Bot publication requires a current destination before submission', async () => {
+    const h = harness({
+      GetTgDownloadTemplates: async () =>
+        list([
+          template('publish', { download_mode: 'both', publish_mode: 'album', upload_mode: 'bot' })
+        ])
+    })
+    const s = h.state
+    await s.openTaskDialog('publish')
+    assert.equal(s.canCreateTask.value, false)
+    await s.createTask()
+    assert.equal(
+      h.calls.some(([name]) => name === 'create'),
+      false
+    )
+    h.unmount()
+  })
+  await test('task list polling cannot restore an older response', async () => {
+    const old = deferred(),
+      current = deferred()
+    let calls = 0
+    const h = harness({ GetTgDownloadTasks: () => (++calls === 1 ? old.promise : current.promise) })
+    const s = h.state
+    const a = s.loadTasks(),
+      b = s.loadTasks()
+    current.resolve(list([task('current')]))
+    await b
+    old.resolve(list([task('old')]))
+    await a
+    assert.equal(s.tasks.value[0].task_id, 'current')
+    h.unmount()
+  })
+  await test('unmount ignores pending details', async () => {
+    const pending = deferred()
+    const h = harness({ GetTgDownloadTaskDetail: () => pending.promise })
+    const result = h.state.openTaskDetail(task('gone'))
+    h.unmount()
+    pending.resolve({ data: { task: task('gone'), records: [{ message_id: 9 }] } })
+    await result
+    assert.equal(h.state.detailRecords.value.length, 0)
+  })
+  await test('preview-only paused tasks require confirmation and pausing never resumes', async () => {
+    let confirmations = 0,
+      resumes = 0
+    const h = harness({
+      confirm: async () => {
+        confirmations++
+        throw new Error('cancel')
+      },
+      ResumeTgDownloadTask: async () => {
+        resumes++
+      }
+    })
+    const row = { ...task('preview'), rules: { publish_mode: 'none', preview_enabled: true } }
+    await h.state.toggleTaskPause({ ...row, status: 'pausing' })
+    await h.state.toggleTaskPause({ ...row, status: 'paused' })
+    assert.equal(confirmations, 1)
+    assert.equal(resumes, 0)
+    h.unmount()
+  })
+  await test('resume confirmation prevents duplicate requests', async () => {
+    const confirmation = deferred()
+    let confirmations = 0,
+      resumes = 0
+    const h = harness({
+      confirm: () => {
+        confirmations++
+        return confirmation.promise
+      },
+      ResumeTgDownloadTask: async () => {
+        resumes++
+      }
+    })
+    const row = { ...task('retry'), status: 'error' }
+    const pending = h.state.toggleTaskPause(row)
+    await h.state.toggleTaskPause(row)
+    assert.equal(confirmations, 1)
+    assert.equal(h.state.taskActionId.value, 'retry')
+    confirmation.resolve()
+    await pending
+    assert.equal(resumes, 1)
+    assert.equal(h.state.taskActionId.value, null)
+    h.unmount()
+  })
+  await test('resume confirmation after unmount cannot mutate the server', async () => {
+    const confirmation = deferred()
+    let resumes = 0
+    const h = harness({
+      confirm: () => confirmation.promise,
+      ResumeTgDownloadTask: async () => {
+        resumes++
+      }
+    })
+    const pending = h.state.toggleTaskPause({ ...task('gone'), status: 'error' })
+    h.unmount()
+    confirmation.resolve()
+    await pending
+    assert.equal(resumes, 0)
+    assert.equal(h.state.taskActionId.value, null)
+  })
+  await test('cancelling resume confirmation releases the operation lock', async () => {
+    const h = harness({
+      confirm: async () => {
+        throw new Error('cancel')
+      }
+    })
+    await h.state.toggleTaskPause({ ...task('cancelled'), status: 'error' })
+    assert.equal(h.state.taskActionId.value, null)
+    assert.equal(h.messages.length, 0)
+    h.unmount()
+  })
+  await test('pending mutation completion after unmount does not refresh or notify', async () => {
+    const mutation = deferred()
+    let refreshes = 0
+    const h = harness({
+      PauseTgDownloadTask: () => mutation.promise,
+      GetTgDownloadTasks: async () => {
+        refreshes++
+        return list([])
+      }
+    })
+    const pending = h.state.toggleTaskPause({ ...task('running'), status: 'running' })
+    h.unmount()
+    mutation.resolve()
+    await pending
+    assert.equal(refreshes, 0)
+    assert.equal(h.messages.length, 0)
+  })
+  await test('Bot publication excludes private and unsupported destinations', async () => {
+    const h = harness({
+      GetTgDownloadTemplates: async () =>
+        list([
+          template('publish', { download_mode: 'both', publish_mode: 'album', upload_mode: 'bot' })
+        ]),
+      GetTgBotChatList: async () =>
+        list([
+          { chat_id: 'private', chat_type: 'private' },
+          { chat_id: 'unknown', chat_type: 'unknown' },
+          { chat_id: '-1001', chat_type: 'channel' },
+          { chat_id: '-2', chat_type: 'group' },
+          { chat_id: '-1003', chat_type: 'supergroup' }
+        ])
+    })
+    await h.state.openTaskDialog('publish')
+    assert.equal(h.state.targetChats.value.length, 3)
+    assert.equal(h.state.selectedTargetChatId.value, '-1001')
+    assert.equal(h.state.canCreateTask.value, true)
+    await h.state.createTask()
+    const payload = h.calls.find(([name]) => name === 'create')[1]
+    assert.equal(payload.target_chat_id, '-1001')
+    assert.equal(payload.target_chat_type, 'channel')
+    h.unmount()
+  })
+  await test('private-only Bot destinations cannot create a publication task', async () => {
+    const h = harness({
+      GetTgDownloadTemplates: async () =>
+        list([
+          template('publish', { download_mode: 'both', publish_mode: 'album', upload_mode: 'bot' })
+        ]),
+      GetTgBotChatList: async () => list([{ chat_id: 'private', chat_type: 'private' }])
+    })
+    await h.state.openTaskDialog('publish')
+    assert.equal(h.state.selectedTargetChatId.value, '')
+    assert.equal(h.state.canCreateTask.value, false)
+    await h.state.createTask()
+    assert.equal(
+      h.calls.some(([name]) => name === 'create'),
+      false
+    )
+    h.unmount()
+  })
+  await test('creation failure after unmount does not notify', async () => {
+    const mutation = deferred()
+    const h = harness({ CreateTgDownloadTask: () => mutation.promise })
+    await h.state.openTaskDialog()
+    const pending = h.state.createTask()
+    h.unmount()
+    mutation.reject(new Error('late create failure'))
+    await pending
+    assert.equal(h.messages.length, 0)
+    assert.equal(h.state.creatingTask.value, false)
+  })
+  await test('deletion failure after unmount does not notify', async () => {
+    const mutation = deferred()
+    const h = harness({ DeleteTgDownloadTask: () => mutation.promise })
+    const pending = h.state.deleteTask(task('delete'))
+    h.unmount()
+    mutation.reject(new Error('late delete failure'))
+    await pending
+    assert.equal(h.messages.length, 0)
+    assert.equal(h.state.deletingTask.value, null)
+  })
+  await test('pause failure after unmount does not notify', async () => {
+    const mutation = deferred()
+    const h = harness({ PauseTgDownloadTask: () => mutation.promise })
+    const pending = h.state.toggleTaskPause({ ...task('running'), status: 'running' })
+    h.unmount()
+    mutation.reject(new Error('late pause failure'))
+    await pending
+    assert.equal(h.messages.length, 0)
+    assert.equal(h.state.taskActionId.value, null)
+  })
+  assert.ok(source.includes('@click="openTaskDialog()"'))
+  assert.ok(source.includes('v-else-if="templateNeedsUpload"'))
+  console.log(JSON.stringify({ passed: tests.length, tests }, null, 2))
+})().catch((error) => {
+  console.error(error)
+  process.exitCode = 1
+})

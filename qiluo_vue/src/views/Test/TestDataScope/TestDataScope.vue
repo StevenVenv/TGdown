@@ -10,15 +10,13 @@ import {
 import { useTable } from '@/hooks/web/useTable'
 import { useI18n } from '@/hooks/web/useI18n'
 import { Table, TableColumn } from '@/components/Table'
-import { ElTag, ElLink, ElMessage } from 'element-plus'
+import { ElTag } from 'element-plus'
 import { Search } from '@/components/Search'
 import { FormSchema } from '@/components/Form'
 import { ContentWrap } from '@/components/ContentWrap'
 import Write from './components/Write.vue'
 import { Dialog } from '@/components/Dialog'
 import { BaseButton } from '@/components/Button'
-import { useRouter } from 'vue-router'
-const { push } = useRouter()
 const { t } = useI18n()
 import { hasPermi } from '@/components/Permission'
 const { tableRegister, tableState, tableMethods } = useTable({
@@ -122,9 +120,6 @@ const searchSchema = reactive<FormSchema[]>([
   }
 ])
 
-const godata = (row: any) => {
-  push(`/authorization/roleapi?role_id=${row.role_id}`)
-}
 const searchParams = ref({})
 const setSearchParams = (data: any) => {
   searchParams.value = data

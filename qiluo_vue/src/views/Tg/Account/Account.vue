@@ -1,5 +1,5 @@
 <script setup lang="tsx">
-import { reactive, ref, unref } from 'vue'
+import { onBeforeUnmount, reactive, ref, unref, watch } from 'vue'
 import { GetTgAccountList, AddTgAccount, EditTgAccount, DelTgAccount } from '@/api/tgaccount'
 import type { TgAccountType } from '@/api/tgaccount'
 import { useTable } from '@/hooks/web/useTable'
@@ -12,13 +12,18 @@ import { BaseButton } from '@/components/Button'
 import { ElTag, ElMessageBox, ElMessage } from 'element-plus'
 import Write from './components/Write.vue'
 
+let active = true
+let listGeneration = 0
+
 const { tableRegister, tableState, tableMethods } = useTable({
   fetchDataApi: async () => {
+    const generation = ++listGeneration
     const res = await GetTgAccountList({
       page_num: unref(page_num),
       page_size: unref(page_size),
       ...unref(searchParams)
     })
+    if (!active || generation !== listGeneration) throw new Error('Discarded stale account list')
     return {
       list: res.data.list || [],
       total: res.data.total
@@ -28,6 +33,11 @@ const { tableRegister, tableState, tableMethods } = useTable({
 
 const { dataList, loading, total, page_size, page_num } = tableState
 const { getList } = tableMethods
+
+onBeforeUnmount(() => {
+  active = false
+  listGeneration++
+})
 
 /** 账号类型：tg=个人账号（读取下载） bot=机器人（上传） */
 const typeMap: Record<string, { label: string; tag: 'success' | 'warning' }> = {
@@ -113,7 +123,13 @@ const tableColumns = reactive<TableColumn[]>([
             <BaseButton type="primary" size="small" onClick={() => action(row, 'edit')}>
               编辑
             </BaseButton>
-            <BaseButton type="danger" size="small" class="ml-8px" onClick={() => delAction(row)}>
+            <BaseButton
+              type="danger"
+              size="small"
+              class="ml-8px"
+              loading={deletingIds.has(row.id)}
+              onClick={() => delAction(row)}
+            >
               删除
             </BaseButton>
           </>
@@ -155,9 +171,13 @@ const actionType = ref<'add' | 'edit'>('add')
 const currentRow = ref<Partial<TgAccountType>>({})
 const writeRef = ref<any>()
 const saveLoading = ref(false)
+let dialogGeneration = 0
+watch(dialogVisible, () => dialogGeneration++, { flush: 'sync' })
 
 /** 打开新增/编辑弹窗 */
 const action = (row: Partial<TgAccountType>, type: 'add' | 'edit') => {
+  if (saveLoading.value) return
+  dialogGeneration++
   dialogTitle.value = type === 'edit' ? '编辑账号' : '新增账号'
   actionType.value = type
   currentRow.value = row
@@ -181,40 +201,57 @@ const addAction = () => {
 }
 
 const save = async () => {
-  const write = unref(writeRef)
-  const formData = await write?.submit()
-  if (!formData) return
-
+  if (saveLoading.value || !dialogVisible.value) return
+  const generation = dialogGeneration
+  const type = actionType.value
+  const id = currentRow.value.id
+  const isCurrent = () => active && generation === dialogGeneration
   saveLoading.value = true
   try {
-    if (actionType.value === 'edit') {
-      await EditTgAccount(formData)
+    const formData = await unref(writeRef)?.submit()
+    if (!formData || !isCurrent()) return
+    if (type === 'edit') {
+      await EditTgAccount({ ...formData, id: id as string })
+      if (!active) return
       ElMessage.success('修改成功')
     } else {
       await AddTgAccount(formData)
+      if (!active) return
       ElMessage.success('新增成功')
     }
-    dialogVisible.value = false
-    getList()
+    if (isCurrent()) dialogVisible.value = false
+    await getList()
+  } catch (error: any) {
+    if (active) ElMessage.error(error?.response?.data?.message || error?.message || '保存失败')
   } finally {
     saveLoading.value = false
   }
 }
 
-const delAction = (row: TgAccountType) => {
-  ElMessageBox.confirm('确认删除该账号吗？删除后不可恢复。', '删除账号', {
-    confirmButtonText: '确定',
-    cancelButtonText: '取消',
-    type: 'warning'
-  })
-    .then(async () => {
-      await DelTgAccount({ id: row.id })
-      ElMessage.success('删除成功')
-      getList()
-    })
-    .catch(() => {
-      ElMessage({ type: 'info', message: '已取消' })
-    })
+const deletingIds = reactive(new Set<string>())
+const delAction = async (row: TgAccountType) => {
+  if (deletingIds.has(row.id)) return
+  deletingIds.add(row.id)
+  try {
+    try {
+      await ElMessageBox.confirm('确认删除该账号吗？删除后不可恢复。', '删除账号', {
+        confirmButtonText: '确定',
+        cancelButtonText: '取消',
+        type: 'warning'
+      })
+    } catch {
+      return
+    }
+    if (!active) return
+    await DelTgAccount({ id: row.id })
+    if (!active) return
+    ElMessage.success('删除成功')
+    await getList()
+  } catch (error: any) {
+    if (active) ElMessage.error(error?.response?.data?.message || error?.message || '删除失败')
+  } finally {
+    deletingIds.delete(row.id)
+  }
 }
 </script>
 
@@ -234,9 +271,15 @@ const delAction = (row: TgAccountType) => {
       @register="tableRegister"
     />
     <Dialog v-model="dialogVisible" :title="dialogTitle" max-height="600px">
-      <Write ref="writeRef" :current-row="currentRow" :action-type="actionType" />
+      <Write
+        v-if="dialogVisible"
+        ref="writeRef"
+        :key="[actionType, currentRow.id || 'new'].join(':')"
+        :current-row="currentRow"
+        :action-type="actionType"
+      />
       <template #footer>
-        <BaseButton @click="dialogVisible = false">取消</BaseButton>
+        <BaseButton :disabled="saveLoading" @click="dialogVisible = false">取消</BaseButton>
         <BaseButton type="primary" :loading="saveLoading" @click="save">确定</BaseButton>
       </template>
     </Dialog>

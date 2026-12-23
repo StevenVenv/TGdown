@@ -1,5 +1,5 @@
 <script setup lang="tsx">
-import { ref, unref, reactive, watch } from 'vue'
+import { onBeforeUnmount, ref, reactive, watch } from 'vue'
 import {
   GetTgBotChatList,
   SyncTgBotChat,
@@ -8,7 +8,6 @@ import {
   GetTgBotChatAvatar
 } from '@/api/tgbotchat'
 import type { TgBotChatType } from '@/api/tgbotchat'
-import { useTable } from '@/hooks/web/useTable'
 import { Table, TableColumn } from '@/components/Table'
 import { Dialog } from '@/components/Dialog'
 import { BaseButton } from '@/components/Button'
@@ -21,23 +20,48 @@ const botName = ref('')
 
 const visible = defineModel<boolean>({ default: false })
 
-const { tableRegister, tableState, tableMethods } = useTable({
-  immediate: false,
-  fetchDataApi: async () => {
+const dataList = ref<TgBotChatType[]>([])
+const loading = ref(false)
+const total = ref(0)
+const page_size = ref(10)
+const page_num = ref(1)
+let active = true
+let dialogGeneration = 0
+let listGeneration = 0
+const isCurrentDialog = (generation: number) =>
+  active && visible.value && generation === dialogGeneration
+const getList = async () => {
+  const generation = ++listGeneration
+  const dialog = dialogGeneration
+  const requestedBotId = botId.value
+  if (!isCurrentDialog(dialog) || !requestedBotId) return
+  const isCurrent = () =>
+    isCurrentDialog(dialog) && generation === listGeneration && requestedBotId === botId.value
+  loading.value = true
+  try {
     const res = await GetTgBotChatList({
-      page_num: unref(page_num),
-      page_size: unref(page_size),
-      bot_id: botId.value
+      page_num: page_num.value,
+      page_size: page_size.value,
+      bot_id: requestedBotId
     })
-    return {
-      list: res.data.list || [],
-      total: res.data.total
+    if (!isCurrent()) return
+    dataList.value = res.data.list || []
+    total.value = res.data.total || 0
+  } catch (error: any) {
+    if (isCurrent()) {
+      syncError.value = error?.response?.data?.message || error?.message || '加载会话失败'
     }
+  } finally {
+    if (isCurrent()) loading.value = false
   }
+}
+watch([page_num, page_size], ([, size], [, previousSize]) => {
+  if (size !== previousSize && page_num.value !== 1) {
+    page_num.value = 1
+    return
+  }
+  void getList()
 })
-
-const { dataList, loading, total, page_size, page_num } = tableState
-const { getList } = tableMethods
 const avatarCache = new Map<string, string>()
 const requestedAvatars = new Map<string, number>()
 let chatAvatarGeneration = 0
@@ -155,7 +179,12 @@ const tableColumns = reactive<TableColumn[]>([
     width: 100,
     slots: {
       default: (data: any) => (
-        <BaseButton type="danger" size="small" onClick={() => delAction(data.row)}>
+        <BaseButton
+          type="danger"
+          size="small"
+          loading={deletingIds.has(data.row.id)}
+          onClick={() => delAction(data.row)}
+        >
           移除
         </BaseButton>
       )
@@ -183,17 +212,30 @@ watch(dataList, (rows) => {
     }
     const attemptedAt = requestedAvatars.get(key)
     if (attemptedAt && Date.now() - attemptedAt < 5 * 60 * 1000) return false
-    requestedAvatars.set(key, Date.now())
     return true
   })
   let cursor = 0
   const worker = async () => {
     while (cursor < pending.length) {
+      if (
+        !active ||
+        !visible.value ||
+        generation !== chatAvatarGeneration ||
+        requestedBotId !== botId.value
+      )
+        return
       const row = pending[cursor++]
       const key = requestedBotId + ':' + row.chat_id
+      requestedAvatars.set(key, Date.now())
       try {
         const res = await GetTgBotChatAvatar({ bot_id: requestedBotId, chat_id: row.chat_id })
-        if (generation !== chatAvatarGeneration || requestedBotId !== botId.value) continue
+        if (
+          !active ||
+          !visible.value ||
+          generation !== chatAvatarGeneration ||
+          requestedBotId !== botId.value
+        )
+          return
         const dataUrl = res?.data || undefined
         if (dataUrl) avatarCache.set(key, dataUrl)
         const currentRow = (dataList.value as TgBotChatType[]).find(
@@ -210,40 +252,42 @@ watch(dataList, (rows) => {
 
 /** 同步：调用后端拉取机器人所在会话并识别管理员权限 */
 const handleSync = async () => {
-  if (syncLoading.value || addLoading.value) return
+  if (!visible.value || syncLoading.value || addLoading.value) return
   const requestedBotId = botId.value
+  const dialog = dialogGeneration
   syncLoading.value = true
   syncError.value = ''
   syncResult.value = ''
   try {
     const res = await SyncTgBotChat({ bot_id: requestedBotId })
-    if (res && requestedBotId === botId.value) {
+    if (res && isCurrentDialog(dialog) && requestedBotId === botId.value) {
       syncResult.value = res.data || '同步完成'
       await getList()
     }
   } catch (error: any) {
-    if (requestedBotId === botId.value) {
+    if (isCurrentDialog(dialog) && requestedBotId === botId.value) {
       syncError.value =
         error?.response?.data?.message || error?.message || '同步失败，请检查机器人状态与网络代理'
     }
   } finally {
-    syncLoading.value = false
+    if (isCurrentDialog(dialog)) syncLoading.value = false
   }
 }
 
 const handleAdd = async () => {
-  if (addLoading.value || syncLoading.value) return
+  if (!visible.value || addLoading.value || syncLoading.value) return
   const chat = chatReference.value.trim()
   if (!/^(@[A-Za-z0-9_]{1,32}|-[1-9]\d*)$/.test(chat)) {
     addError.value = '请输入 @用户名或以负号开头的 Chat ID，暂不支持邀请链接'
     return
   }
   const requestedBotId = botId.value
+  const dialog = dialogGeneration
   addLoading.value = true
   addError.value = ''
   try {
     const res = await AddTgBotChat({ bot_id: requestedBotId, chat })
-    if (res && requestedBotId === botId.value) {
+    if (res && isCurrentDialog(dialog) && requestedBotId === botId.value) {
       syncResult.value = res.data || '添加成功'
       syncError.value = ''
       chatReference.value = ''
@@ -251,34 +295,70 @@ const handleAdd = async () => {
       await getList()
     }
   } catch (error: any) {
-    if (requestedBotId === botId.value) {
+    if (isCurrentDialog(dialog) && requestedBotId === botId.value) {
       addError.value =
         error?.response?.data?.message || error?.message || '添加失败，请确认机器人已加入该会话'
     }
   } finally {
-    addLoading.value = false
+    if (isCurrentDialog(dialog)) addLoading.value = false
   }
 }
 
-const delAction = (row: TgBotChatType) => {
-  ElMessageBox.confirm(`确认移除「${row.title || row.chat_id}」的记录吗？`, '移除会话', {
-    confirmButtonText: '确定',
-    cancelButtonText: '取消',
-    type: 'warning'
-  })
-    .then(async () => {
-      await DelTgBotChat({ id: row.id })
-      ElMessage.success('已移除')
-      getList()
-    })
-    .catch(() => {
-      ElMessage({ type: 'info', message: '已取消' })
-    })
+const deletingIds = reactive(new Set<string>())
+const delAction = async (row: TgBotChatType) => {
+  if (!visible.value || deletingIds.has(row.id)) return
+  const dialog = dialogGeneration
+  deletingIds.add(row.id)
+  try {
+    try {
+      await ElMessageBox.confirm(`确认移除「${row.title || row.chat_id}」的记录吗？`, '移除会话', {
+        confirmButtonText: '确定',
+        cancelButtonText: '取消',
+        type: 'warning'
+      })
+    } catch {
+      return
+    }
+    if (!isCurrentDialog(dialog)) return
+    await DelTgBotChat({ id: row.id })
+    if (!isCurrentDialog(dialog)) return
+    ElMessage.success('已移除')
+    await getList()
+  } catch (error: any) {
+    if (isCurrentDialog(dialog)) {
+      ElMessage.error(error?.response?.data?.message || error?.message || '移除失败')
+    }
+  } finally {
+    if (dialog === dialogGeneration) deletingIds.delete(row.id)
+  }
 }
+
+const invalidateDialog = () => {
+  dialogGeneration++
+  listGeneration++
+  chatAvatarGeneration++
+  loading.value = false
+  syncLoading.value = false
+  addLoading.value = false
+  deletingIds.clear()
+}
+watch(
+  visible,
+  (show) => {
+    if (!show) invalidateDialog()
+  },
+  { flush: 'sync' }
+)
+onBeforeUnmount(() => {
+  active = false
+  invalidateDialog()
+  avatarCache.clear()
+  requestedAvatars.clear()
+})
 
 /** 打开弹窗并加载该机器人的会话 */
 const open = (id: string, name: string) => {
-  if (botId.value !== id) chatAvatarGeneration++
+  invalidateDialog()
   dataList.value = []
   total.value = 0
   syncError.value = ''
@@ -369,7 +449,6 @@ defineExpose({ open })
       :loading="loading"
       empty-text="暂无会话，请同步或添加群组/频道"
       :pagination="{ total }"
-      @register="tableRegister"
     />
   </Dialog>
 </template>

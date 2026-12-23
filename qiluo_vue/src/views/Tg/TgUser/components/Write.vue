@@ -17,7 +17,7 @@ const props = defineProps({
   }
 })
 
-const rules = computed(() => ({ name: [required()] }))
+const rules = computed(() => ({ name: [{ ...required(), whitespace: true, max: 64 }] }))
 
 const formSchema = ref<FormSchema[]>([
   {
@@ -59,7 +59,9 @@ const submit = async () => {
     const formData = await getFormData()
     // 该页面只管理个人账号，类型固定为 tg
     return {
-      ...formData,
+      name: String(formData.name || '').trim(),
+      phone: String(formData.phone || '').trim(),
+      remark: formData.remark || '',
       id: props.actionType === 'edit' ? props.currentRow?.id : undefined,
       account_type: 'tg'
     }
@@ -70,7 +72,11 @@ watch(
   () => props.currentRow,
   (currentRow) => {
     if (!currentRow) return
-    setValues({ ...currentRow })
+    setValues({
+      name: currentRow.name || '',
+      phone: currentRow.phone || '',
+      remark: currentRow.remark || ''
+    })
   },
   { deep: true, immediate: true }
 )

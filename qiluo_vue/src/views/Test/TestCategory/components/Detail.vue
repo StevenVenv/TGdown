@@ -6,7 +6,7 @@ import { formatToDateTime } from '@/utils/dateUtil'
 
 const { t } = useI18n()
 
-const props = defineProps({
+defineProps({
   currentRow: {
     type: Object as PropType<any>,
     default: () => null

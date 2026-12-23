@@ -4,7 +4,7 @@ import { DoTgLogin } from '@/api/tglogin'
 import type { LoginMethod, TgLoginParams } from '@/api/tglogin'
 import { Dialog } from '@/components/Dialog'
 import { BaseButton } from '@/components/Button'
-import { ElAlert, ElMessage, ElInput, ElTabs, ElTabPane, ElUpload } from 'element-plus'
+import { ElAlert, ElMessage, ElInput, ElTabs, ElTabPane } from 'element-plus'
 import { QrcodeCanvas } from 'qrcode.vue'
 
 const visible = defineModel<boolean>({ default: false })
@@ -18,6 +18,7 @@ const method = ref<LoginMethod>('phone')
 const step = ref<'init' | 'need_code' | 'need_password' | 'need_qr' | 'success'>('init')
 const loading = ref(false)
 const message = ref('')
+const requestError = ref('')
 const qrUrl = ref('')
 const qrToken = ref('')
 const passwordHint = ref('')
@@ -30,8 +31,6 @@ const password = ref('')
 
 const qrCountdown = ref(0)
 const countdown = ref(0)
-const sessionData = ref('')
-const sessionFileName = ref('')
 let generation = 0
 let pollTimer: ReturnType<typeof setTimeout> | undefined
 let timer: ReturnType<typeof setInterval> | undefined
@@ -49,13 +48,12 @@ const reset = () => {
   loading.value = false
   step.value = 'init'
   message.value = ''
+  requestError.value = ''
   qrUrl.value = ''
   qrToken.value = ''
   passwordHint.value = ''
   smsCode.value = ''
   password.value = ''
-  sessionData.value = ''
-  sessionFileName.value = ''
 }
 
 watch(
@@ -69,6 +67,7 @@ onBeforeUnmount(reset)
 
 const open = (id: string, name: string) => {
   reset()
+  method.value = 'phone'
   phone.value = ''
   accountId.value = id
   accountName.value = name
@@ -88,18 +87,21 @@ const login = async (params: Omit<TgLoginParams, 'id'>) => {
   if (loading.value || !visible.value) return
   const current = generation
   loading.value = true
+  requestError.value = ''
   try {
     const res = await DoTgLogin({ ...params, id: accountId.value })
     if (current !== generation) return
     if (!res?.data) throw new Error('登录请求失败，请重试')
     const data = res.data
+    if (data.step === 'need_qr' && (!data.qr_token || !data.qr_url)) {
+      throw new Error('未收到有效二维码，请重新生成')
+    }
     stopTimers()
     step.value = data.step
     message.value = data.message
     qrUrl.value = data.qr_url || ''
     qrToken.value = data.qr_token || ''
     if (data.step === 'need_qr') {
-      if (!qrToken.value || !qrUrl.value) throw new Error('请重新生成二维码')
       startCountdown(qrCountdown, data.expires_in ?? 0)
       pollTimer = setTimeout(startQr, 2000)
     } else if (data.step === 'need_code') {
@@ -115,43 +117,47 @@ const login = async (params: Omit<TgLoginParams, 'id'>) => {
     }
   } catch (e: any) {
     if (current !== generation) return
+    const loginError = e?.response?.data?.message || e?.message || e?.msg || '操作失败，请重试'
     if (params.method === 'qr') {
-      const loginError = e?.response?.data?.message || e?.message || e?.msg || ''
-      if (loginError.includes('两步验证') || loginError.includes('密码')) {
-        method.value = 'qr'
+      if (loginError.includes('开启两步验证') || loginError.includes('SESSION_PASSWORD_NEEDED')) {
         step.value = 'need_password'
         message.value = loginError
         passwordHint.value = ''
         qrUrl.value = ''
         qrToken.value = ''
         stopTimers()
-      } else if (loginError.includes('二维码已过期') || loginError.includes('二维码无效')) {
+      } else if (
+        loginError.includes('二维码已过期') ||
+        loginError.includes('二维码无效') ||
+        loginError.includes('二维码已被使用') ||
+        !qrToken.value ||
+        !qrUrl.value
+      ) {
         reset()
-        message.value = loginError
         method.value = 'qr'
       } else {
-        // Keep the current QR and let the user retry a temporary network/poll error.
-        message.value = loginError || '二维码状态查询失败，请稍后重试'
+        // Retry polling only when a valid QR challenge already exists.
+        clearTimeout(pollTimer)
         pollTimer = setTimeout(startQr, 3000)
       }
     } else if (params.method === 'password') {
-      const loginError = e?.response?.data?.message || e?.message || ''
-      if (loginError.includes('密码错误')) {
-        message.value = loginError
-      } else {
+      if (loginError.includes('重新获取验证码') || loginError.includes('无法恢复登录状态')) {
+        reset()
         method.value = 'phone'
-        step.value = 'init'
-        smsCode.value = ''
-        password.value = ''
-        passwordHint.value = ''
-        message.value = '两步验证状态已失效，请重新获取验证码后再登录'
       }
+      // Wrong passwords and temporary transport failures retain the challenge.
     } else if (params.method === 'phone' && params.code) {
-      step.value = 'init'
-      smsCode.value = ''
-      message.value = '验证码可能已过期，请重新获取后再试'
+      if (
+        loginError.includes('重新获取') ||
+        loginError.includes('验证码已过期') ||
+        loginError.includes('验证码校验超时')
+      ) {
+        reset()
+      }
+      // An ambiguous network failure can be retried without discarding the code.
     }
-    ElMessage.error(e?.response?.data?.message || e?.message || e?.msg || '操作失败，请重试')
+    requestError.value = loginError
+    ElMessage.error(loginError)
   } finally {
     if (current === generation) loading.value = false
   }
@@ -159,40 +165,22 @@ const login = async (params: Omit<TgLoginParams, 'id'>) => {
 
 const startQr = () => login({ method: 'qr', qr_token: qrToken.value || undefined })
 const sendCode = () => {
+  if (loading.value || !visible.value || countdown.value > 0) return
   if (!phone.value.trim()) return ElMessage.warning('请输入手机号')
   reset()
   method.value = 'phone'
   visible.value = true
-  return login({ method: 'phone', phone: phone.value })
+  return login({ method: 'phone', phone: phone.value.trim() })
 }
 const submitCode = () => {
+  if (step.value !== 'need_code') return
   if (!smsCode.value.trim()) return ElMessage.warning('请输入验证码')
   return login({ method: 'phone', phone: phone.value, code: smsCode.value })
 }
 const submitPassword = () => {
+  if (step.value !== 'need_password') return
   if (!password.value) return ElMessage.warning('请输入两步验证密码')
   return login({ method: 'password', password: password.value })
-}
-
-/** 读取 session 文件为 base64 */
-const onSessionFile = (file: any) => {
-  const current = generation
-  const reader = new FileReader()
-  reader.onload = () => {
-    if (current !== generation) return
-    const result = reader.result as string
-    // 去掉 data:xxx;base64, 前缀
-    sessionData.value = result.split(',')[1] || ''
-    sessionFileName.value = file.name
-    ElMessage.success('文件已读取，请点击导入')
-  }
-  reader.readAsDataURL(file.raw)
-  return false
-}
-
-const importSession = () => {
-  if (!sessionData.value) return ElMessage.warning('请先选择 session 文件')
-  return login({ method: 'session', session_data: sessionData.value })
 }
 
 defineExpose({ open })
@@ -217,11 +205,17 @@ defineExpose({ open })
           />
 
           <template v-if="step === 'init' || step === 'need_code'">
-            <ElInput v-model="phone" placeholder="国际格式，如 +8613800138000" />
+            <ElInput
+              v-model="phone"
+              :disabled="loading || step !== 'init'"
+              placeholder="国际格式，如 +8613800138000"
+            />
             <template v-if="step === 'need_code'">
               <ElAlert type="success" :show-icon="false" :title="message" />
               <ElInput
                 v-model="smsCode"
+                :disabled="loading"
+                @keyup.enter="submitCode"
                 placeholder="请输入 5 位验证码"
                 maxlength="6"
                 inputmode="numeric"
@@ -276,30 +270,15 @@ defineExpose({ open })
           </template>
         </div>
       </ElTabPane>
-
-      <!-- Session 文件导入 -->
-      <ElTabPane label="Session 文件" name="session">
-        <div class="flex flex-col gap-12px">
-          <ElAlert
-            type="info"
-            :show-icon="false"
-            title="此操作仅保存文件。请使用手机号或扫码完成登录。"
-          />
-          <ElUpload
-            :auto-upload="false"
-            :show-file-list="false"
-            accept=".session,.json"
-            :on-change="onSessionFile"
-          >
-            <BaseButton>选择文件</BaseButton>
-          </ElUpload>
-          <div v-if="sessionFileName" class="text-13px">已选择：{{ sessionFileName }}</div>
-          <BaseButton type="primary" :loading="loading" @click="importSession">
-            保存文件
-          </BaseButton>
-        </div>
-      </ElTabPane>
     </ElTabs>
+
+    <ElAlert
+      v-if="requestError"
+      type="error"
+      :closable="false"
+      :title="requestError"
+      class="mt-12px"
+    />
 
     <!-- 两步验证密码：扫码或手机号登录都可能触发，故置于 Tab 之外通用显示 -->
     <div v-if="step === 'need_password'" class="mt-16px flex flex-col gap-12px">
@@ -307,6 +286,7 @@ defineExpose({ open })
       <div v-if="passwordHint" class="text-13px">密码提示：{{ passwordHint }}</div>
       <ElInput
         v-model="password"
+        :disabled="loading"
         type="password"
         show-password
         placeholder="请输入两步验证密码"

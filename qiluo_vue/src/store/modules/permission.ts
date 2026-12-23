@@ -1,10 +1,6 @@
 import { defineStore } from 'pinia'
 import { constantRouterMap } from '@/router'
-import {
-  generateRoutesByFrontEnd,
-  generateRoutesByServer,
-  flatMultiLevelRoutes
-} from '@/utils/routerHelper'
+import { generateRoutesByServer, flatMultiLevelRoutes } from '@/utils/routerHelper'
 import { store } from '../index'
 import { cloneDeep } from 'lodash-es'
 import { role_permission_list } from '@/api/roleapi'
@@ -95,7 +91,7 @@ export const usePermissionStore = defineStore('permission', {
     }
   },
   persist: {
-    paths: ['routers', 'addRouters', 'menuTabRouters', 'permissions']
+    pick: ['routers', 'addRouters', 'menuTabRouters', 'permissions']
   }
 })
 

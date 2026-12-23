@@ -68,7 +68,11 @@
 import { onMounted, ref, watch, defineProps, defineEmits } from 'vue'
 import { Search } from '@element-plus/icons-vue'
 
-const props = defineProps(['dataAll', 'checkedIds', 'titles'])
+const props = defineProps({
+  dataAll: { type: Array, default: () => [] },
+  checkedIds: { type: Array, default: () => [] },
+  titles: { type: Array, default: () => [] }
+})
 const filterTextLeft = ref('')
 const filterTextRight = ref('')
 const treeRef = ref()

@@ -1,9 +1,11 @@
 <script setup lang="tsx">
-import { Form, FormSchema } from '@/components/Form'
+import { Form, FormSchema, SelectOption } from '@/components/Form'
 import { useForm } from '@/hooks/web/useForm'
-import { PropType, reactive, watch, ref } from 'vue'
+import { PropType, reactive, watch, ref, onMounted, onBeforeUnmount } from 'vue'
 import { useI18n } from '@/hooks/web/useI18n'
 import { ElMessage } from 'element-plus'
+import type { FormRules } from 'element-plus'
+import { GetTestCategoryList } from '@/api/test/TestCategory'
 import { useUserStore } from '@/store/modules/user'
 const { t } = useI18n()
 
@@ -16,12 +18,50 @@ const props = defineProps({
   }
 })
 
+const testCategoryList = reactive<SelectOption[]>([])
+let categoryRequest = 0
+let active = true
+const searchTestCategory = async (name: string) => {
+  const request = ++categoryRequest
+  try {
+    const response: IResponse<{ list: { id: string | number; name: string }[] }> =
+      await GetTestCategoryList({ page_num: 1, page_size: 50, name: name.trim() || undefined })
+    if (!active || request !== categoryRequest) return
+    testCategoryList.splice(
+      0,
+      testCategoryList.length,
+      ...(response.data.list || []).map((category) => ({
+        label: category.name,
+        value: category.id
+      }))
+    )
+  } catch {
+    if (active && request === categoryRequest) ElMessage.error('分类列表加载失败，请重新搜索')
+  }
+}
+onMounted(() => void searchTestCategory(''))
+onBeforeUnmount(() => {
+  active = false
+  categoryRequest++
+})
+
+const rules: FormRules = {
+  category_id: [{ required: true, message: '请选择分类', trigger: 'change' }],
+  title: [{ required: true, message: '请输入标题', trigger: 'blur' }],
+  content: [{ required: true, message: '请输入内容', trigger: 'blur' }]
+}
+
 const formSchema = ref<FormSchema[]>([
   {
     field: 'category_id',
     label: t('menuuser.category_id'),
     component: 'Select',
-    componentProps: { remote: true, remoteMethod: searchTestCategory, options: testCategoryList }
+    componentProps: {
+      filterable: true,
+      remote: true,
+      remoteMethod: searchTestCategory,
+      options: testCategoryList
+    }
   },
   { field: 'title', label: t('menuuser.title'), component: 'Input' },
   { field: 'content', label: t('menuuser.content'), component: 'InputTextarea' },

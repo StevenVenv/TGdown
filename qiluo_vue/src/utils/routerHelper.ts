@@ -7,7 +7,6 @@ import type {
 } from 'vue-router'
 import { isUrl } from '@/utils/is'
 import { omit, cloneDeep } from 'lodash-es'
-import { useUserStore } from '@/store/modules/user'
 
 const modules = import.meta.glob('../views/**/*.{vue,tsx}')
 

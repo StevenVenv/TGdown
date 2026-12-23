@@ -31,7 +31,6 @@ const buttonRef = ref()
 const lockStore = useLockStore()
 const roleOptions = ref<any[]>([])
 const deptOptions = ref<any[]>([])
-const width = ref(0)
 const getIsLock = computed(() => lockStore.getLockInfo?.isLock ?? false)
 
 const { getPrefixCls } = useDesign()

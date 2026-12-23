@@ -7,7 +7,7 @@
   "type": "module",
   "scripts": {
     "i": "pnpm install",
-    "dev": "pnpm f & pnpm vite --mode base",
+    "dev": "vite --mode base",
     "ts:check": "pnpm vue-tsc --noEmit --skipLibCheck",
     "build:pro": "pnpm vite build --mode pro",
     "build:gitee": "pnpm vite build --mode gitee",
@@ -19,14 +19,19 @@
     "npm:check": "pnpx npm-check-updates -u",
     "clean": "pnpx rimraf node_modules",
     "clean:cache": "pnpx rimraf node_modules/.cache",
-    "lint:eslint": "eslint --fix --ext .js,.ts,.vue ./src",
-    "lint:format": "prettier --write --loglevel warn \"src/**/*.{js,ts,json,tsx,css,less,vue,html,md}\"",
+    "lint:eslint": "eslint --fix --ext .js,.ts,.tsx,.vue ./src",
+    "lint:check": "eslint --ext .js,.ts,.tsx,.vue ./src",
+    "lint:format": "prettier --write --log-level warn \"src/**/*.{js,ts,json,tsx,css,less,vue,html,md}\"",
     "lint:style": "stylelint --fix \"**/*.{vue,less,postcss,css,scss}\" --cache --cache-location node_modules/.cache/stylelint/",
     "lint:lint-staged": "lint-staged -c ./.husky/lintstagedrc.cjs",
     "prepare": "husky install",
     "p": "plop",
     "f": "pnpm lint:format",
-    "icon": "esno ./scripts/icon.ts"
+    "icon": "esno ./scripts/icon.ts",
+    "check:tg": "node scripts/tg-accounts-regression.cjs && node scripts/tg-download-regression.cjs && node scripts/tg-template-regression.cjs",
+    "check:table": "node scripts/table-regression.cjs && node scripts/table-columns-regression.cjs",
+    "check:tg:compile": "node scripts/tg-compile-check.mjs",
+    "check:icons": "node scripts/check-icons.mjs"
   },
   "dependencies": {
     "@iconify/iconify": "^3.1.1",

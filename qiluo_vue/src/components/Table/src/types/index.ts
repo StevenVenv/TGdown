@@ -71,7 +71,7 @@ export interface TableSetProps {
   value: any
 }
 
-export interface TableProps extends Omit<Partial<ElTableProps<any[]>>, 'data'> {
+export interface TableProps extends Omit<Partial<ElTableProps<Recordable>>, 'data'> {
   pageSize?: number
   currentPage?: number
   showAction?: boolean
@@ -80,7 +80,7 @@ export interface TableProps extends Omit<Partial<ElTableProps<any[]>>, 'data'> {
   // 表头
   columns?: TableColumn[]
   // 是否展示分页
-  pagination?: Pagination | undefined
+  pagination?: Pagination | false
   // 仅对 type=selection 的列有效，类型为 Boolean，为 true 则会在数据更新之后保留之前选中的数据（需指定 row-key）
   reserveSelection?: boolean
   // 加载状态
@@ -94,5 +94,5 @@ export interface TableProps extends Omit<Partial<ElTableProps<any[]>>, 'data'> {
   imagePreview?: string[]
   videoPreview?: string[]
   sortable?: boolean
-  data?: Recordable
+  data?: Recordable[]
 }

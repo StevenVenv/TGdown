@@ -19,8 +19,8 @@ const props = defineProps({
 })
 
 const rules = computed(() => ({
-  name: [required()],
-  bot_token: props.actionType === 'add' ? [required()] : []
+  name: [{ ...required(), whitespace: true, max: 64 }],
+  bot_token: props.actionType === 'add' ? [{ ...required(), whitespace: true }] : []
 }))
 
 const formSchema = ref<FormSchema[]>([
@@ -38,6 +38,7 @@ const formSchema = ref<FormSchema[]>([
     component: 'Input',
     componentProps: {
       placeholder: '由 @BotFather 下发；编辑时留空表示不更换',
+      type: 'password',
       showPassword: true
     }
   },
@@ -77,18 +78,17 @@ const { setValues, getFormData, getElFormExpose } = formMethods
 
 const submit = async () => {
   const elForm = await getElFormExpose()
-  const valid = await elForm?.validate().catch((err) => {
-    console.log(err)
-  })
+  const valid = await elForm?.validate().catch(() => false)
   if (valid) {
     const formData = await getFormData()
-    if (props.actionType === 'edit' && !String(formData.bot_token || '').trim()) {
-      // The list only contains a masked token; do not overwrite the secret unless
-      // the operator explicitly entered a replacement.
-      delete formData.bot_token
+    const token = String(formData.bot_token || '').trim()
+    return {
+      name: String(formData.name || '').trim(),
+      remark: formData.remark || '',
+      ...(token ? { bot_token: token } : {}),
+      id: props.actionType === 'edit' ? props.currentRow?.id : undefined,
+      account_type: 'bot' as const
     }
-    // 该页面只管理机器人账号，类型固定为 bot
-    return { ...formData, id: props.currentRow?.id, account_type: 'bot' }
   }
 }
 
@@ -97,7 +97,8 @@ watch(
   (currentRow) => {
     if (!currentRow) return
     setValues({
-      ...currentRow,
+      name: currentRow.name || '',
+      remark: currentRow.remark || '',
       bot_token: props.actionType === 'edit' ? '' : currentRow.bot_token
     })
   },

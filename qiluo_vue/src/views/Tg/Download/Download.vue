@@ -1,5 +1,14 @@
 <script setup lang="tsx">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import {
+  computed,
+  onActivated,
+  onDeactivated,
+  onMounted,
+  onUnmounted,
+  ref,
+  shallowRef,
+  watch
+} from 'vue'
 import { useRouter } from 'vue-router'
 import {
   ElAlert,
@@ -40,8 +49,12 @@ const accounts = ref<TgAccountType[]>([])
 const router = useRouter()
 const taskSearch = ref('')
 const loading = ref(false)
-const error = ref('')
+const accountsError = ref('')
+const tasksError = ref('')
+const templatesError = ref('')
+const error = computed(() => accountsError.value || tasksError.value || templatesError.value)
 const taskDialogVisible = ref(false)
+const taskDialogInitializing = ref(false)
 const taskAccountId = ref('')
 const taskGroups = ref<TgChatItem[]>([])
 const taskGroupKey = ref('')
@@ -62,12 +75,22 @@ const taskActionId = ref<string | null>(null)
 const detailDialogVisible = ref(false)
 const detailLoading = ref(false)
 const detailTask = ref<TgDownloadTask | null>(null)
-const detailRecords = ref<TgDownloadRecord[]>([])
+// Detail rows are read-only snapshots, replaced as a whole by each response.
+const detailRecords = shallowRef<TgDownloadRecord[]>([])
 const detailRelationFilter = ref<{ type: 'album' | 'reply'; value: string | number } | null>(null)
 const avatarCache = new Map<string, string>()
+const pendingGroups = new Map<string, ReturnType<typeof GetTgGroups>>()
+const pendingAvatars = new Map<string, ReturnType<typeof GetTgGroupAvatar>>()
+let componentActive = true
+let accountsGeneration = 0
+let templatesGeneration = 0
+let tasksGeneration = 0
+let taskDialogGeneration = 0
 let taskGroupsGeneration = 0
 let uploadGroupsGeneration = 0
-let taskPollTimer: ReturnType<typeof window.setInterval> | undefined
+let targetChatsGeneration = 0
+let detailGeneration = 0
+let taskPollTimer: number | undefined
 
 const taskSelectedGroup = computed(() => {
   const [peerId, chatType] = taskGroupKey.value.split(':')
@@ -90,10 +113,45 @@ const templatePublishes = computed(
     selectedTemplate.value?.rules?.publish_mode !== undefined &&
     selectedTemplate.value.rules.publish_mode !== 'none'
 )
+const templateNeedsUpload = computed(
+  () => templatePublishes.value || Boolean(selectedTemplate.value?.rules?.preview_enabled)
+)
+const taskMonitors = computed(() => selectedTemplate.value?.rules?.download_mode !== 'history')
+const taskModeDescription = computed(() => {
+  if (!taskMonitors.value) return '仅下载历史媒体，处理完成后结束，不持续监听新媒体。'
+  if (selectedTemplate.value?.rules?.download_mode === 'monitor') {
+    return '仅监听新媒体，每 15 秒检查一次；点击任务上的“暂停”可停止。'
+  }
+  return '先回溯历史媒体，再持续监听新媒体，每 15 秒检查一次；点击任务上的“暂停”可停止。'
+})
 const uploadMode = computed(() => selectedTemplate.value?.rules?.upload_mode || 'account')
 const usesAccountUpload = computed(() => uploadMode.value === 'account')
+const isPublishChatType = (type?: string) =>
+  type === 'group' || type === 'supergroup' || type === 'channel'
 const selectedTargetChat = computed(() =>
-  targetChats.value.find((chat) => chat.chat_id === selectedTargetChatId.value)
+  targetChats.value.find(
+    (chat) => chat.chat_id === selectedTargetChatId.value && isPublishChatType(chat.chat_type)
+  )
+)
+const canCreateTask = computed(
+  () =>
+    taskDialogVisible.value &&
+    !taskDialogInitializing.value &&
+    !creatingTask.value &&
+    !taskGroupsLoading.value &&
+    Boolean(taskSelectedGroup.value) &&
+    accounts.value.some((account) => account.id === taskAccountId.value) &&
+    Number.isInteger(taskLimit.value) &&
+    taskLimit.value >= 1 &&
+    taskLimit.value <= 5000 &&
+    (!templateNeedsUpload.value ||
+      (usesAccountUpload.value
+        ? accounts.value.some((account) => account.id === uploadAccountId.value)
+        : botAccounts.value.some((account) => account.id === selectedBotId.value))) &&
+    (!templatePublishes.value ||
+      (usesAccountUpload.value
+        ? !uploadGroupsLoading.value && Boolean(targetSelectedGroup.value)
+        : !targetChatsLoading.value && Boolean(selectedTargetChat.value)))
 )
 const albumGroups = computed(() => {
   const groups = new Map<string, TgDownloadRecord[]>()
@@ -111,18 +169,23 @@ const albumGroups = computed(() => {
     .filter((group) => group.records.length > 1)
     .sort((left, right) => right.records.length - left.records.length)
 })
+const recordsByMessageId = computed(() => {
+  const records = new Map<number, TgDownloadRecord>()
+  for (const record of detailRecords.value) {
+    if (!records.has(record.message_id)) records.set(record.message_id, record)
+  }
+  return records
+})
+const albumSizes = computed(
+  () => new Map(albumGroups.value.map((g) => [g.groupId, g.records.length]))
+)
 const replyRelations = computed(() =>
   detailRecords.value
     .filter((record) => record.reply_to_message_id != null)
     .map((record) => ({
       record,
-      target: detailRecords.value.find(
-        (candidate) => candidate.message_id === record.reply_to_message_id
-      )
+      target: recordsByMessageId.value.get(record.reply_to_message_id!)
     }))
-)
-const taskRecordMessageIds = computed(
-  () => new Set(detailRecords.value.map((record) => record.message_id))
 )
 const visibleDetailRecords = computed(() => {
   const filter = detailRelationFilter.value
@@ -139,25 +202,39 @@ const visibleDetailRecords = computed(() => {
 const filteredTasks = computed(() => {
   const query = taskSearch.value.trim().toLowerCase()
   if (!query) return tasks.value
-  return tasks.value.filter((task) =>
-    [
+  return tasks.value.filter((task) => {
+    return [
       task.task_id,
       task.account_id,
+      accountName(task.account_id),
       task.peer_id,
       task.chat_type,
       task.status,
+      taskStatusLabels[task.status] || '',
+      task.template_name || '',
       task.current_file_name || ''
     ]
       .join(' ')
       .toLowerCase()
       .includes(query)
-  )
+  })
 })
-const accountName = (id: string) => accounts.value.find((item) => item.id === id)?.name || id
+const taskStatusLabels: Record<string, string> = {
+  pending: '等待中',
+  running: '执行中',
+  monitoring: '监听中',
+  pausing: '暂停中',
+  paused: '已暂停',
+  completed: '已完成',
+  error: '失败'
+}
+const accountNames = computed(() => new Map(accounts.value.map((item) => [item.id, item.name])))
+const accountName = (id: string) => accountNames.value.get(id) || id
 const groupInitial = (group?: TgChatItem) => (group?.title || '?').slice(0, 1)
 const goToTemplates = () => router.push({ name: 'TgDownloadTemplates' })
 
 const loadAccounts = async () => {
+  const generation = ++accountsGeneration
   loading.value = true
   try {
     const [sourceRes, botRes] = await Promise.all([
@@ -169,33 +246,66 @@ const loadAccounts = async () => {
       }),
       GetTgAccountList({ page_num: 1, page_size: 100, account_type: 'bot', status: '0' })
     ])
+    if (!componentActive || generation !== accountsGeneration) return false
     accounts.value = sourceRes.data.list || []
     botAccounts.value = botRes.data.list || []
+    accountsError.value = ''
+    return true
   } catch (e: any) {
-    error.value = e?.response?.data?.message || e?.message || '加载 TG 账号失败'
+    if (componentActive && generation === accountsGeneration) {
+      accountsError.value = e?.response?.data?.message || e?.message || '加载 TG 账号失败'
+    }
+    return false
   } finally {
-    loading.value = false
+    if (componentActive && generation === accountsGeneration) loading.value = false
   }
 }
 const loadTasks = async () => {
+  const generation = ++tasksGeneration
   tasksLoading.value = true
   try {
     const res = await GetTgDownloadTasks()
+    if (!componentActive || generation !== tasksGeneration) return
     tasks.value = res.data?.list || []
+    tasksError.value = ''
   } catch (e: any) {
-    error.value = e?.response?.data?.message || e?.message || '加载下载任务失败'
+    if (componentActive && generation === tasksGeneration) {
+      tasksError.value = e?.response?.data?.message || e?.message || '加载下载任务失败'
+    }
   } finally {
-    tasksLoading.value = false
+    if (componentActive && generation === tasksGeneration) tasksLoading.value = false
   }
 }
 const loadTemplates = async () => {
+  const generation = ++templatesGeneration
   try {
     const res = await GetTgDownloadTemplates()
+    if (!componentActive || generation !== templatesGeneration) return false
     templates.value = res.data?.list || []
+    templatesError.value = ''
+    return true
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message || e?.message || '加载任务模板失败')
+    if (componentActive && generation === templatesGeneration) {
+      templatesError.value = e?.response?.data?.message || e?.message || '加载任务模板失败'
+    }
+    return false
   }
 }
+// 来源与上传账号可能相同。只共享本次弹窗内尚未完成的请求，失败后可重试。
+const sharePending = <T,>(
+  pending: Map<string, Promise<T>>,
+  key: string,
+  load: () => Promise<T>
+) => {
+  const existing = pending.get(key)
+  if (existing) return existing
+  const request = load().finally(() => {
+    if (pending.get(key) === request) pending.delete(key)
+  })
+  pending.set(key, request)
+  return request
+}
+const getGroups = (id: string) => sharePending(pendingGroups, id, () => GetTgGroups({ id }))
 const loadGroupAvatars = async (
   groups: TgChatItem[],
   accountId: string,
@@ -209,11 +319,9 @@ const loadGroupAvatars = async (
       continue
     }
     try {
-      const res = await GetTgGroupAvatar({
-        id: accountId,
-        peer_id: group.peer_id,
-        chat_type: group.chat_type
-      })
+      const res = await sharePending(pendingAvatars, key, () =>
+        GetTgGroupAvatar({ id: accountId, peer_id: group.peer_id, chat_type: group.chat_type })
+      )
       if (!isCurrent()) return
       const avatar = res.data || undefined
       if (avatar) avatarCache.set(key, avatar)
@@ -222,30 +330,43 @@ const loadGroupAvatars = async (
   }
 }
 const loadTaskGroups = async () => {
+  const accountId = taskAccountId.value
   const generation = ++taskGroupsGeneration
+  const isCurrent = () =>
+    componentActive &&
+    taskDialogVisible.value &&
+    generation === taskGroupsGeneration &&
+    accountId === taskAccountId.value
   taskGroupsLoading.value = true
   taskGroups.value = []
   taskGroupKey.value = ''
+  if (!accountId) {
+    taskGroupsLoading.value = false
+    return
+  }
   try {
-    const res = await GetTgGroups({ id: taskAccountId.value })
-    if (generation !== taskGroupsGeneration) return
+    const res = await getGroups(accountId)
+    if (!isCurrent()) return
     taskGroups.value = res.data || []
-    void loadGroupAvatars(
-      taskGroups.value,
-      taskAccountId.value,
-      () => generation === taskGroupsGeneration
-    )
+    void loadGroupAvatars(taskGroups.value, accountId, isCurrent)
     const first = taskGroups.value[0]
     if (first) taskGroupKey.value = first.peer_id + ':' + first.chat_type
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message || e?.message || '加载任务群组失败')
+    if (isCurrent()) {
+      ElMessage.error(e?.response?.data?.message || e?.message || '加载任务群组失败')
+    }
   } finally {
-    if (generation === taskGroupsGeneration) taskGroupsLoading.value = false
+    if (isCurrent()) taskGroupsLoading.value = false
   }
 }
 const loadUploadGroups = async () => {
   const accountId = uploadAccountId.value || taskAccountId.value
   const generation = ++uploadGroupsGeneration
+  const isCurrent = () =>
+    componentActive &&
+    taskDialogVisible.value &&
+    generation === uploadGroupsGeneration &&
+    accountId === (uploadAccountId.value || taskAccountId.value)
   uploadGroupsLoading.value = true
   uploadGroups.value = []
   targetGroupKey.value = ''
@@ -254,63 +375,96 @@ const loadUploadGroups = async () => {
     return
   }
   try {
-    const res = await GetTgGroups({ id: accountId })
-    if (generation !== uploadGroupsGeneration) return
+    const res = await getGroups(accountId)
+    if (!isCurrent()) return
     uploadGroups.value = res.data || []
-    void loadGroupAvatars(
-      uploadGroups.value,
-      accountId,
-      () => generation === uploadGroupsGeneration
-    )
+    void loadGroupAvatars(uploadGroups.value, accountId, isCurrent)
     const first = uploadGroups.value[0]
     if (first) targetGroupKey.value = first.peer_id + ':' + first.chat_type
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message || e?.message || '加载上传账号群组失败')
+    if (isCurrent()) {
+      ElMessage.error(e?.response?.data?.message || e?.message || '加载上传账号群组失败')
+    }
   } finally {
-    if (generation === uploadGroupsGeneration) uploadGroupsLoading.value = false
+    if (isCurrent()) uploadGroupsLoading.value = false
   }
 }
 const loadTargetChats = async () => {
+  const botId = selectedBotId.value
+  const generation = ++targetChatsGeneration
+  const isCurrent = () =>
+    componentActive &&
+    taskDialogVisible.value &&
+    generation === targetChatsGeneration &&
+    botId === selectedBotId.value
   selectedTargetChatId.value = ''
   targetChats.value = []
-  if (!selectedBotId.value) return
+  if (!botId) {
+    targetChatsLoading.value = false
+    return
+  }
   targetChatsLoading.value = true
   try {
     const response = await GetTgBotChatList({
-      bot_id: selectedBotId.value,
+      bot_id: botId,
       page_num: 1,
       page_size: 200
     })
-    targetChats.value = response.data?.list || []
+    if (!isCurrent()) return
+    targetChats.value = (response.data?.list || []).filter((chat) =>
+      isPublishChatType(chat.chat_type)
+    )
     const first = targetChats.value[0]
     if (first) selectedTargetChatId.value = first.chat_id
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message || e?.message || '加载机器人目标群组失败')
+    if (isCurrent()) {
+      ElMessage.error(e?.response?.data?.message || e?.message || '加载机器人目标群组失败')
+    }
   } finally {
-    targetChatsLoading.value = false
+    if (isCurrent()) targetChatsLoading.value = false
   }
 }
-const openTaskDialog = async (preferredTemplateId?: string) => {
-  if (!accounts.value.length) return
-  taskAccountId.value = accounts.value[0].id
+const openTaskDialog = async (preferredTemplateId?: string, listsReady = false) => {
+  const generation = ++taskDialogGeneration
+  pendingGroups.clear()
+  pendingAvatars.clear()
+  const isCurrent = () =>
+    componentActive && taskDialogVisible.value && generation === taskDialogGeneration
+  taskGroupsGeneration += 1
+  uploadGroupsGeneration += 1
+  targetChatsGeneration += 1
+  taskDialogInitializing.value = true
+  taskAccountId.value = ''
+  taskGroups.value = []
+  taskGroupKey.value = ''
+  uploadGroups.value = []
+  targetChats.value = []
   taskLimit.value = 50
   taskOrder.value = 'desc'
-  selectedBotId.value = botAccounts.value[0]?.id || ''
-  uploadAccountId.value = accounts.value[0]?.id || ''
+  selectedBotId.value = ''
+  uploadAccountId.value = ''
   selectedTargetChatId.value = ''
   targetGroupKey.value = ''
   const routeTemplateId = preferredTemplateId || router.currentRoute.value.query.template_id
-  selectedTemplateId.value = typeof routeTemplateId === 'string' ? routeTemplateId : ''
+  selectedTemplateId.value = ''
   taskDialogVisible.value = true
-  await Promise.all([loadAccounts(), loadTemplates()])
-  await Promise.all([loadTaskGroups(), loadUploadGroups()])
-  if (selectedTemplateId.value) applySelectedTemplate(selectedTemplateId.value)
-  if (selectedBotId.value) await loadTargetChats()
+  try {
+    if (!listsReady) {
+      const [accountsLoaded, templatesLoaded] = await Promise.all([loadAccounts(), loadTemplates()])
+      if (!isCurrent() || !accountsLoaded || !templatesLoaded) return
+    }
+    taskAccountId.value = accounts.value[0]?.id || ''
+    uploadAccountId.value = taskAccountId.value
+    selectedBotId.value = botAccounts.value[0]?.id || ''
+    if (typeof routeTemplateId === 'string') applySelectedTemplate(routeTemplateId)
+    await Promise.all([loadTaskGroups(), loadUploadGroups(), loadTargetChats()])
+  } finally {
+    if (isCurrent()) taskDialogInitializing.value = false
+  }
 }
 const applySelectedTemplate = (templateId?: string) => {
-  selectedTemplateId.value = templateId || ''
-  if (!templateId) return
   const template = templates.value.find((item) => item.id === templateId)
+  selectedTemplateId.value = template?.id || ''
   if (!template) return
   taskLimit.value = template.initial_limit
   taskOrder.value = template.order
@@ -328,27 +482,22 @@ const handleTaskBotChange = async (value: string) => {
   await loadTargetChats()
 }
 const createTask = async () => {
-  if (
-    !taskSelectedGroup.value ||
-    !taskAccountId.value ||
-    (templatePublishes.value &&
-      (usesAccountUpload.value ? !targetSelectedGroup.value : !selectedTargetChat.value)) ||
-    creatingTask.value
-  )
-    return
+  if (!canCreateTask.value || !taskSelectedGroup.value) return
+  const generation = taskDialogGeneration
   creatingTask.value = true
   try {
-    await CreateTgDownloadTask({
+    const response = await CreateTgDownloadTask({
       account_id: taskAccountId.value,
       upload_account_id:
-        templatePublishes.value && usesAccountUpload.value ? uploadAccountId.value : undefined,
+        templateNeedsUpload.value && usesAccountUpload.value ? uploadAccountId.value : undefined,
       peer_id: taskSelectedGroup.value.peer_id,
       chat_type: taskSelectedGroup.value.chat_type,
       limit: taskLimit.value,
       order: taskOrder.value,
-      monitor: true,
+      monitor: taskMonitors.value,
       template_id: selectedTemplateId.value || undefined,
-      bot_id: templatePublishes.value && !usesAccountUpload.value ? selectedBotId.value : undefined,
+      bot_id:
+        templateNeedsUpload.value && !usesAccountUpload.value ? selectedBotId.value : undefined,
       target_chat_id: templatePublishes.value
         ? usesAccountUpload.value
           ? targetSelectedGroup.value?.peer_id
@@ -360,63 +509,82 @@ const createTask = async () => {
           : selectedTargetChat.value?.chat_type
         : undefined
     })
-    taskDialogVisible.value = false
-    ElMessage.success('任务已创建并开始监听')
+    if (!componentActive) return
+    if (generation === taskDialogGeneration) taskDialogVisible.value = false
+    ElMessage.success(
+      response.data.monitor ? '任务已创建，已启用持续监听' : '历史媒体下载任务已创建'
+    )
     await loadTasks()
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message || e?.message || '创建任务失败')
+    if (componentActive && generation === taskDialogGeneration) {
+      ElMessage.error(e?.response?.data?.message || e?.message || '创建任务失败')
+    }
   } finally {
     creatingTask.value = false
   }
 }
 const deleteTask = async (task: TgDownloadTask) => {
-  if (deletingTask.value) return
+  if (!componentActive || deletingTask.value) return
   deletingTask.value = task.task_id
   try {
     await DeleteTgDownloadTask({ task_id: task.task_id })
+    if (!componentActive) return
     tasks.value = tasks.value.filter((item) => item.task_id !== task.task_id)
-    ElMessage.success('任务已删除')
+    await loadTasks()
+    if (componentActive) ElMessage.success('任务已删除')
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message || e?.message || '删除任务失败')
+    if (componentActive) {
+      ElMessage.error(e?.response?.data?.message || e?.message || '删除任务失败')
+    }
   } finally {
     deletingTask.value = null
   }
 }
 const toggleTaskPause = async (task: TgDownloadTask) => {
-  if (taskActionId.value) return
-  if (
-    task.status === 'error' ||
-    (task.status === 'paused' && task.rules?.publish_mode && task.rules.publish_mode !== 'none')
-  ) {
-    try {
-      await ElMessageBox.confirm(
-        '继续前请先核对目标群。若上次发布中断，Telegram 中可能已有部分封面或媒体；再次发布可能产生重复内容。',
-        '确认继续发布任务',
-        { type: 'warning', confirmButtonText: '确认继续', cancelButtonText: '取消' }
-      )
-    } catch {
-      return
-    }
-  }
+  if (!componentActive || taskActionId.value || task.status === 'pausing') return
   taskActionId.value = task.task_id
   try {
-    if (task.status === 'paused' || task.status === 'pausing' || task.status === 'error') {
+    if (
+      task.status === 'error' ||
+      (task.status === 'paused' &&
+        (task.rules?.preview_enabled ||
+          (task.rules?.publish_mode && task.rules.publish_mode !== 'none')))
+    ) {
+      try {
+        await ElMessageBox.confirm(
+          '继续前请先核对发布和预览目标。已确认的消息会跳过，未收到回执的消息可能已发出，继续可能导致重复。',
+          '确认继续发布任务',
+          { type: 'warning', confirmButtonText: '确认继续', cancelButtonText: '取消' }
+        )
+      } catch {
+        return
+      }
+    }
+    if (!componentActive) return
+    if (task.status === 'paused' || task.status === 'error') {
       await ResumeTgDownloadTask({ task_id: task.task_id })
+      if (!componentActive) return
       ElMessage.success('任务已继续')
     } else {
       await PauseTgDownloadTask({ task_id: task.task_id })
+      if (!componentActive) return
       ElMessage.success(
         task.status === 'running' ? '已请求暂停，当前媒体处理完成后生效' : '任务已暂停'
       )
     }
     await loadTasks()
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message || e?.message || '更新任务状态失败')
+    if (componentActive) {
+      ElMessage.error(e?.response?.data?.message || e?.message || '更新任务状态失败')
+    }
   } finally {
     taskActionId.value = null
   }
 }
 const openTaskDetail = async (task: TgDownloadTask) => {
+  const generation = ++detailGeneration
+  const isCurrent = () =>
+    componentActive && detailDialogVisible.value && generation === detailGeneration
   detailTask.value = task
   detailRecords.value = []
   detailRelationFilter.value = null
@@ -424,13 +592,29 @@ const openTaskDetail = async (task: TgDownloadTask) => {
   detailLoading.value = true
   try {
     const res = await GetTgDownloadTaskDetail({ task_id: task.task_id })
+    if (!isCurrent()) return
     detailTask.value = res.data?.task || task
     detailRecords.value = res.data?.records || []
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message || e?.message || '加载下载记录失败')
+    if (isCurrent()) {
+      ElMessage.error(e?.response?.data?.message || e?.message || '加载下载记录失败')
+    }
   } finally {
-    detailLoading.value = false
+    if (isCurrent()) detailLoading.value = false
   }
+}
+const publishReceiptLabel = (row: Partial<TgDownloadRecord>) => {
+  if (
+    detailTask.value?.rules?.publish_mode === 'cover_reply' &&
+    row.media_type !== 'video' &&
+    !row.cover_image_confirmed &&
+    row.cover_published
+  ) {
+    return row.published_message_ids?.length ? '历史封面，待核对' : '未单独发布'
+  }
+  if (row.published_message_ids?.length) return row.published_message_ids.join('、')
+  if (row.publish_in_progress) return '待核对'
+  return row.cover_published ? '仅确认封面或标题' : '未确认'
 }
 const recordStatusLabel = (status: string) =>
   ({
@@ -471,22 +655,87 @@ const filterByAlbum = (groupId: string) => {
 const filterByReply = (messageId: number) => {
   detailRelationFilter.value = { type: 'reply', value: messageId }
 }
-const replyTargetExists = (messageId: number) => taskRecordMessageIds.value.has(messageId)
+const replyTargetExists = (messageId: number) => recordsByMessageId.value.has(messageId)
 const albumGroupSize = (groupId?: string | null) =>
-  groupId ? albumGroups.value.find((group) => group.groupId === groupId)?.records.length || 1 : 0
+  groupId ? albumSizes.value.get(groupId) || 1 : 0
+watch(
+  taskDialogVisible,
+  (visible) => {
+    if (visible) return
+    taskDialogGeneration += 1
+    taskGroupsGeneration += 1
+    uploadGroupsGeneration += 1
+    targetChatsGeneration += 1
+    taskDialogInitializing.value = false
+    taskGroupsLoading.value = false
+    uploadGroupsLoading.value = false
+    targetChatsLoading.value = false
+  },
+  { flush: 'sync' }
+)
+watch(
+  detailDialogVisible,
+  (visible) => {
+    if (visible) return
+    detailGeneration += 1
+    detailLoading.value = false
+    detailTask.value = null
+    detailRelationFilter.value = null
+    detailRecords.value = []
+    // The destroyed dialog won't read these lazy computed values again. Refresh
+    // them on the empty array so they don't keep the previous rows alive.
+    void albumSizes.value
+    void recordsByMessageId.value
+    void replyRelations.value
+    void visibleDetailRecords.value
+  },
+  { flush: 'sync' }
+)
+const stopTaskPolling = () => {
+  if (taskPollTimer === undefined) return
+  window.clearInterval(taskPollTimer)
+  taskPollTimer = undefined
+}
+const pollTasks = () => {
+  if (taskPollTimer !== undefined && !document.hidden && !tasksLoading.value) void loadTasks()
+}
+const syncTaskPolling = () => {
+  if (document.hidden) return stopTaskPolling()
+  if (taskPollTimer !== undefined) return
+  taskPollTimer = window.setInterval(pollTasks, 5000)
+  pollTasks()
+}
+const watchTaskVisibility = () => {
+  document.addEventListener('visibilitychange', syncTaskPolling)
+  syncTaskPolling()
+}
+const unwatchTaskVisibility = () => {
+  document.removeEventListener('visibilitychange', syncTaskPolling)
+  stopTaskPolling()
+}
 onMounted(() => {
-  void Promise.all([loadAccounts(), loadTasks(), loadTemplates()]).then(() => {
-    const routeTemplateId = router.currentRoute.value.query.template_id
-    if (typeof routeTemplateId === 'string' && routeTemplateId) {
-      void openTaskDialog(routeTemplateId)
+  const generation = taskDialogGeneration
+  void Promise.all([loadAccounts(), loadTemplates(), loadTasks()]).then(
+    ([accountsLoaded, templatesLoaded]) => {
+      if (!componentActive || generation !== taskDialogGeneration) return
+      const routeTemplateId = router.currentRoute.value.query.template_id
+      if (typeof routeTemplateId === 'string' && routeTemplateId) {
+        void openTaskDialog(routeTemplateId, accountsLoaded && templatesLoaded)
+      }
     }
-  })
-  taskPollTimer = window.setInterval(() => {
-    if (!tasksLoading.value) void loadTasks()
-  }, 5000)
+  )
+  watchTaskVisibility()
 })
+onActivated(watchTaskVisibility)
+onDeactivated(unwatchTaskVisibility)
 onUnmounted(() => {
-  if (taskPollTimer) window.clearInterval(taskPollTimer)
+  componentActive = false
+  taskDialogGeneration += 1
+  taskGroupsGeneration += 1
+  uploadGroupsGeneration += 1
+  targetChatsGeneration += 1
+  detailGeneration += 1
+  unwatchTaskVisibility()
 })
 </script>
 
@@ -497,7 +746,7 @@ onUnmounted(() => {
       :closable="false"
       show-icon
       class="mb-12px"
-      title="媒体下载任务管理：创建任务时选择账号、群组、首次回溯数量和下载顺序；之后持续监听新媒体。"
+      title="创建媒体下载任务时选择账号、群组和任务模板，历史回溯与持续监听按模板规则执行。"
     />
     <div class="tg-download__toolbar">
       <BaseButton type="primary" @click="goToTemplates">管理任务模板</BaseButton>
@@ -510,7 +759,7 @@ onUnmounted(() => {
         placeholder="搜索任务 ID、账号、群组或状态"
         class="tg-download__search"
       />
-      <BaseButton type="primary" :disabled="!accounts.length" @click="openTaskDialog"
+      <BaseButton type="primary" :disabled="!accounts.length" @click="openTaskDialog()"
         >创建任务</BaseButton
       >
       <BaseButton :loading="tasksLoading" @click="loadTasks">刷新任务</BaseButton>
@@ -530,7 +779,7 @@ onUnmounted(() => {
             >当前：{{ task.current_file_name }}</span
           ><span v-if="task.template_name">模板：{{ task.template_name }}</span
           ><span>{{ task.order === 'asc' ? '正序（旧 → 新）' : '倒序（新 → 旧）' }}</span
-          ><span>持续监听新媒体</span
+          ><span>{{ task.monitor ? '持续监听模式' : '历史下载模式' }}</span
           ><ElTag
             :type="
               task.status === 'error'
@@ -589,6 +838,7 @@ onUnmounted(() => {
       <div class="tg-download__dialog-field"
         ><span class="tg-download__dialog-label">下载账号</span
         ><ElSelect
+          :disabled="taskDialogInitializing || creatingTask"
           :model-value="taskAccountId"
           :loading="loading"
           class="tg-download__dialog-select"
@@ -602,6 +852,7 @@ onUnmounted(() => {
       <div class="tg-download__dialog-field"
         ><span class="tg-download__dialog-label">目标群组</span
         ><ElSelect
+          :disabled="taskDialogInitializing || creatingTask"
           v-model="taskGroupKey"
           :loading="taskGroupsLoading"
           placeholder="选择群组或频道"
@@ -615,6 +866,7 @@ onUnmounted(() => {
       <div class="tg-download__dialog-field"
         ><span class="tg-download__dialog-label">任务模板</span
         ><ElSelect
+          :disabled="taskDialogInitializing || creatingTask"
           :model-value="selectedTemplateId"
           clearable
           placeholder="默认规则或选择模板"
@@ -627,10 +879,11 @@ onUnmounted(() => {
             :value="template.id"
         /></ElSelect>
       </div>
-      <template v-if="templatePublishes && usesAccountUpload">
+      <template v-if="templateNeedsUpload && usesAccountUpload">
         <div class="tg-download__dialog-field">
           <span class="tg-download__dialog-label">上传账号</span>
           <ElSelect
+            :disabled="taskDialogInitializing || creatingTask"
             v-model="uploadAccountId"
             :loading="loading"
             class="tg-download__dialog-select"
@@ -644,9 +897,10 @@ onUnmounted(() => {
             />
           </ElSelect>
         </div>
-        <div class="tg-download__dialog-field">
+        <div v-if="templatePublishes" class="tg-download__dialog-field">
           <span class="tg-download__dialog-label">发布目标</span>
           <ElSelect
+            :disabled="taskDialogInitializing || creatingTask"
             v-model="targetGroupKey"
             :loading="uploadGroupsLoading"
             placeholder="选择该账号已加入的群组或频道"
@@ -661,10 +915,11 @@ onUnmounted(() => {
           </ElSelect>
         </div>
       </template>
-      <template v-else-if="templatePublishes">
+      <template v-else-if="templateNeedsUpload">
         <div class="tg-download__dialog-field">
           <span class="tg-download__dialog-label">上传机器人</span>
           <ElSelect
+            :disabled="taskDialogInitializing || creatingTask"
             v-model="selectedBotId"
             :loading="loading"
             placeholder="选择上传机器人"
@@ -674,9 +929,10 @@ onUnmounted(() => {
             <ElOption v-for="bot in botAccounts" :key="bot.id" :label="bot.name" :value="bot.id" />
           </ElSelect>
         </div>
-        <div class="tg-download__dialog-field">
+        <div v-if="templatePublishes" class="tg-download__dialog-field">
           <span class="tg-download__dialog-label">发布目标</span>
           <ElSelect
+            :disabled="taskDialogInitializing || creatingTask"
             v-model="selectedTargetChatId"
             :loading="targetChatsLoading"
             placeholder="选择机器人已同步的群组或频道"
@@ -699,32 +955,31 @@ onUnmounted(() => {
       >
       <div class="tg-download__dialog-field"
         ><span class="tg-download__dialog-label">首次回溯数量</span
-        ><ElInputNumber v-model="taskLimit" :min="1" :max="5000" controls-position="right"
+        ><ElInputNumber
+          :disabled="taskDialogInitializing || creatingTask"
+          v-model="taskLimit"
+          :min="1"
+          :max="5000"
+          :precision="0"
+          controls-position="right"
       /></div>
       <div class="tg-download__dialog-field tg-download__dialog-order"
         ><span class="tg-download__dialog-label">下载顺序</span
         ><ElSegmented
+          :disabled="taskDialogInitializing || creatingTask"
           v-model="taskOrder"
           :options="[
             { label: '倒序（新 → 旧）', value: 'desc' },
             { label: '正序（旧 → 新）', value: 'asc' }
           ]"
       /></div>
-      <ElAlert
-        type="info"
-        :closable="false"
-        class="mb-12px"
-        title="任务创建后会持续监听该群组的新媒体，每 15 秒检查一次；点击任务上的“暂停”可停止。"
-      />
+      <ElAlert type="info" :closable="false" class="mb-12px" :title="taskModeDescription" />
       <template #footer
         ><BaseButton @click="taskDialogVisible = false">取消</BaseButton
         ><BaseButton
           type="primary"
           :loading="creatingTask"
-          :disabled="
-            !taskSelectedGroup ||
-            (templatePublishes && (usesAccountUpload ? !targetSelectedGroup : !selectedTargetChat))
-          "
+          :disabled="!canCreateTask"
           @click="createTask"
           >确认创建</BaseButton
         ></template
@@ -735,7 +990,13 @@ onUnmounted(() => {
         ><span>目标 {{ detailTask?.target_count ?? detailTask?.limit ?? 0 }} 个</span
         ><span>已下载 {{ detailTask?.downloaded_count ?? 0 }} 个</span
         ><span>去重 {{ detailTask?.deduplicated_count ?? 0 }} 个</span
-        ><span>持续监听中 · 每 15 秒增量扫描，每批最多 200 个媒体</span
+        ><span>{{
+          detailTask?.monitor
+            ? detailTask.status === 'monitoring'
+              ? '监听中 · 每 15 秒增量扫描'
+              : '持续监听模式'
+            : '历史下载模式，处理完成后结束'
+        }}</span
         ><span
           >相册组 {{ albumGroups.length }} 组 /
           {{ albumGroups.reduce((sum, group) => sum + group.records.length, 0) }} 个文件</span
@@ -841,6 +1102,21 @@ onUnmounted(() => {
               recordStatusLabel(row.status)
             }}</ElTag></template
           ></ElTableColumn
+        ><ElTableColumn
+          v-if="detailTask?.rules?.publish_mode && detailTask.rules.publish_mode !== 'none'"
+          label="发布回执"
+          min-width="155"
+          show-overflow-tooltip
+          ><template #default="{ row }">{{ publishReceiptLabel(row) }}</template></ElTableColumn
+        ><ElTableColumn v-if="detailTask?.rules?.preview_enabled" label="视频预览" min-width="200"
+          ><template #default="{ row }">
+            <span v-if="row.media_type !== 'video'">—</span>
+            <span v-else-if="row.preview_root_message_id">
+              {{ row.preview_published ? '完成' : '未完成' }} · 消息
+              {{ row.preview_root_message_id }} · 已发 {{ row.preview_frames_sent ?? 0 }} 帧
+            </span>
+            <span v-else>{{ row.publish_in_progress ? '待核对' : '未确认' }}</span>
+          </template></ElTableColumn
         ><ElTableColumn label="去重" width="80"
           ><template #default="{ row }">{{
             row.deduplicated ? '是' : '否'

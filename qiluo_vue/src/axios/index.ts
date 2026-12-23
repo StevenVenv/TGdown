@@ -1,7 +1,6 @@
 import service from './service'
 import { CONTENT_TYPE } from '@/constants'
 import { useUserStoreWithOut } from '@/store/modules/user'
-import { AxiosResponse } from 'axios'
 
 interface AxiosConfig {
   url: string

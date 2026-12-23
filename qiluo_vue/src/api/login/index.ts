@@ -1,5 +1,5 @@
 import request from '@/axios'
-import type { UserType, UserLoginParamType, CodeData } from './types'
+import type { UserLoginParamType, CodeData } from './types'
 
 export enum LoginApi {
   Login = '/sys/auth/login',

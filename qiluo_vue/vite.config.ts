@@ -3,17 +3,15 @@ import { loadEnv } from 'vite'
 import type { UserConfig, ConfigEnv } from 'vite'
 import Vue from '@vitejs/plugin-vue'
 import VueJsx from '@vitejs/plugin-vue-jsx'
-import progress from 'vite-plugin-progress'
-import EslintPlugin from 'vite-plugin-eslint'
 import { ViteEjsPlugin } from 'vite-plugin-ejs'
 import { viteMockServe } from 'vite-plugin-mock'
-import PurgeIcons from 'vite-plugin-purge-icons'
 import ServerUrlCopy from 'vite-plugin-url-copy'
 import VueI18nPlugin from '@intlify/unplugin-vue-i18n/vite'
 import { createSvgIconsPlugin } from 'vite-plugin-svg-icons'
 import { createStyleImportPlugin, ElementPlusResolve } from 'vite-plugin-style-import'
 import UnoCSS from 'unocss/vite'
 import { visualizer } from 'rollup-plugin-visualizer'
+import { createUnoConfig } from './uno.config'
 
 const root = process.cwd()
 
@@ -22,21 +20,15 @@ function pathResolve(dir: string) {
 }
 
 export default ({ command, mode }: ConfigEnv): UserConfig => {
-  let env = {} as any
+  const env = loadEnv(mode, root)
   const isBuild = command === 'build'
-  if (!isBuild) {
-    env = loadEnv(process.argv[3] === '--mode' ? process.argv[4] : process.argv[3], root)
-  } else {
-    env = loadEnv(mode, root)
-  }
 
   return {
     base: env.VITE_BASE_PATH,
     plugins: [
       Vue({ script: { defineModel: true } }),
       VueJsx(),
-      ServerUrlCopy(),
-      progress(),
+      !isBuild ? ServerUrlCopy() : undefined,
       env.VITE_USE_ALL_ELEMENT_PLUS_STYLE === 'false'
         ? createStyleImportPlugin({
             resolves: [ElementPlusResolve()],
@@ -52,10 +44,6 @@ export default ({ command, mode }: ConfigEnv): UserConfig => {
             ]
           })
         : undefined,
-      EslintPlugin({
-        cache: false,
-        include: ['src/**/*.vue', 'src/**/*.ts', 'src/**/*.tsx']
-      }),
       VueI18nPlugin({
         runtimeOnly: true,
         compositionOnly: true,
@@ -66,7 +54,6 @@ export default ({ command, mode }: ConfigEnv): UserConfig => {
         symbolId: 'icon-[dir]-[name]',
         svgoOptions: true
       }),
-      PurgeIcons(),
       env.VITE_USE_MOCK === 'true'
         ? viteMockServe({
             ignore: /^\_/,
@@ -79,8 +66,8 @@ export default ({ command, mode }: ConfigEnv): UserConfig => {
             `
           })
         : undefined,
-      ViteEjsPlugin({ title: env.VITE_APP_TITLE }),
-      UnoCSS()
+      ViteEjsPlugin({ title: env.VITE_APP_TITLE || 'TGdown' }),
+      UnoCSS({ ...createUnoConfig(env.VITE_USE_ONLINE_ICON === 'true'), configFile: false })
     ],
 
     css: {
@@ -115,6 +102,7 @@ export default ({ command, mode }: ConfigEnv): UserConfig => {
       target: 'es2015',
       outDir: env.VITE_OUT_DIR || 'dist',
       sourcemap: env.VITE_SOURCEMAP === 'true',
+      reportCompressedSize: false,
       rollupOptions: {
         plugins: env.VITE_USE_BUNDLE_ANALYZER === 'true' ? [visualizer()] : undefined,
         output: {
@@ -154,9 +142,7 @@ export default ({ command, mode }: ConfigEnv): UserConfig => {
             ) {
               return 'echarts'
             }
-            if (id.includes('node_modules')) {
-              return 'vendor'
-            }
+            // 按实际依赖拆分其余模块，避免把按需加载的编辑器打进首屏公共包。
           },
           chunkFileNames: 'assets/[name]-[hash].js',
           entryFileNames: 'assets/[name]-[hash].js',

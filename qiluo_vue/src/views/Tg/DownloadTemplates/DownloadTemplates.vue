@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import type { Ref } from 'vue'
 import {
   ElCheckbox,
@@ -28,7 +28,6 @@ import { BaseButton } from '@/components/Button'
 import { ContentWrap } from '@/components/ContentWrap'
 import {
   DeleteTgDownloadTemplate,
-  DeleteTgKeywordLibrary,
   GetTgDownloadTemplates,
   GetTgKeywordLibraries,
   SaveTgKeywordLibrary,
@@ -47,6 +46,11 @@ import type { TgChatItem } from '@/api/tglogin'
 
 const router = useRouter()
 const loading = ref(false)
+const loadError = ref('')
+let active = true
+let listGeneration = 0
+let librariesGeneration = 0
+let accountsGeneration = 0
 const saving = ref(false)
 const deletingId = ref<string | null>(null)
 const templates = ref<TgDownloadTemplate[]>([])
@@ -65,12 +69,14 @@ const libraryKeywordDraft = ref('')
 const tgAccounts = ref<TgAccountType[]>([])
 const previewGroups = ref<TgChatItem[]>([])
 const previewGroupsLoading = ref(false)
+let previewGroupsGeneration = 0
+let editorGeneration = 0
+let libraryGeneration = 0
 const mediaOptions = [
   { label: '图片', value: 'image' },
   { label: '视频', value: 'video' },
   { label: '贴纸', value: 'sticker' },
-  { label: '文件', value: 'file' },
-  { label: '纯消息', value: 'message' }
+  { label: '文件', value: 'file' }
 ]
 const defaultRules = (): TgTemplateRules => ({
   version: 1,
@@ -136,7 +142,11 @@ const isForwardMode = computed(() => rules.value.publish_mode === 'forward')
 watch(
   () => rules.value.publish_mode,
   (mode) => {
-    if (mode === 'forward') rules.value.upload_mode = 'account'
+    if (mode === 'forward') {
+      rules.value.upload_mode = 'account'
+      rules.value.preview_enabled = false
+    }
+    if (mode === 'none' || mode === 'forward') rules.value.cleanup_local_files = false
   }
 )
 const addTag = (target: string[], draft: Ref<string>) => {
@@ -146,30 +156,37 @@ const addTag = (target: string[], draft: Ref<string>) => {
 }
 const removeTag = (target: string[], index: number) => target.splice(index, 1)
 const handleKeywordKeydown = (event: KeyboardEvent) => {
-  if (event.key !== 'Enter' && event.key !== ',') return
+  if (event.isComposing || (event.key !== 'Enter' && event.key !== ',')) return
   event.preventDefault()
   addTag(form.caption_keywords, keywordDraft)
 }
 const handleExcludeKeydown = (event: KeyboardEvent) => {
-  if (event.key !== 'Enter' && event.key !== ',') return
+  if (event.isComposing || (event.key !== 'Enter' && event.key !== ',')) return
   event.preventDefault()
   addTag(rules.value.exclude_keywords, excludeKeywordDraft)
+}
+const checksumMode = (value?: TgTemplateRules | null): TgTemplateRules['checksum'] => {
+  const mode = value?.checksum_mode || value?.checksum || 'none'
+  return mode === 'record' ? value?.checksum || 'none' : mode
 }
 const normalizeRules = (value?: TgTemplateRules | null): TgTemplateRules => ({
   ...defaultRules(),
   ...(value || {}),
   backfill_mode: value?.backfill_mode || 'count',
   backfill_date: value?.backfill_date || null,
-  group_mode: value?.group_mode === 'album' ? 'auto' : value?.group_mode || 'auto',
-  checksum_mode: value?.checksum_mode || value?.checksum || 'none',
+  group_mode: value?.group_mode || 'auto',
+  exclude_keywords: [...(value?.exclude_keywords || [])],
+  checksum_mode: checksumMode(value),
   checksum_rewrite: value?.checksum_rewrite || false,
-  cleanup_local_files: value?.cleanup_local_files || false,
+  cleanup_local_files:
+    Boolean(value?.publish_mode && !['none', 'forward'].includes(value.publish_mode)) &&
+    Boolean(value?.cleanup_local_files),
   keyword_library_id: value?.keyword_library_id || null,
   block_links: value?.block_links || false,
   hashtag_mode: value?.hashtag_mode || 'preserve',
   cover_layout: value?.cover_layout || 'landscape',
   upload_mode: value?.upload_mode || 'account',
-  preview_enabled: value?.preview_enabled ?? false,
+  preview_enabled: value?.publish_mode !== 'forward' && Boolean(value?.preview_enabled),
   preview_duration_secs: value?.preview_duration_secs ?? 10,
   preview_frame_count: value?.preview_frame_count ?? 9,
   preview_account_id: value?.preview_account_id ?? null,
@@ -182,6 +199,7 @@ const normalizeRules = (value?: TgTemplateRules | null): TgTemplateRules => ({
   caption_replacements: value?.caption_replacements?.map((item) => ({ ...item })) || []
 })
 const loadPreviewAccounts = async () => {
+  const generation = ++accountsGeneration
   try {
     const res = await GetTgAccountList({
       page_num: 1,
@@ -189,32 +207,39 @@ const loadPreviewAccounts = async () => {
       account_type: 'tg',
       status: '0'
     })
-    tgAccounts.value = res.data?.list || []
+    if (active && generation === accountsGeneration) tgAccounts.value = res.data?.list || []
   } catch (e: any) {
+    if (!active || generation !== accountsGeneration) return
     ElMessage.error(e?.response?.data?.message || e?.message || '加载发送账号失败')
   }
 }
 const loadPreviewGroups = async () => {
+  const generation = ++previewGroupsGeneration
+  const currentRules = rules.value
+  const accountId = currentRules.preview_account_id
   previewGroups.value = []
-  if (!rules.value.preview_account_id) return
+  previewGroupsLoading.value = false
+  if (!dialogVisible.value || !accountId) return
+  const isCurrent = () =>
+    generation === previewGroupsGeneration &&
+    dialogVisible.value &&
+    currentRules === rules.value &&
+    accountId === rules.value.preview_account_id
   previewGroupsLoading.value = true
   try {
-    const res = await GetTgGroups({ id: rules.value.preview_account_id })
+    const res = await GetTgGroups({ id: accountId })
+    if (!isCurrent()) return
     previewGroups.value = res.data || []
-    const selected = previewGroups.value.find(
-      (item) =>
-        item.peer_id === rules.value.preview_target_chat_id &&
-        item.chat_type === rules.value.preview_target_chat_type
-    )
-    if (!selected) {
-      rules.value.preview_target_chat_id = null
-      rules.value.preview_target_chat_type = null
-    }
   } catch (e: any) {
+    if (!isCurrent()) return
     ElMessage.error(e?.response?.data?.message || e?.message || '加载发送群组失败')
   } finally {
-    previewGroupsLoading.value = false
+    if (isCurrent()) previewGroupsLoading.value = false
   }
+}
+const handlePreviewAccountChange = () => {
+  rules.value.preview_target_chat_id = null
+  rules.value.preview_target_chat_type = null
 }
 const previewTargetKey = computed({
   get: () =>
@@ -224,29 +249,61 @@ const previewTargetKey = computed({
   set: (value: string) => {
     const [id, type] = value.split(':')
     rules.value.preview_target_chat_id = id || null
-    rules.value.preview_target_chat_type = type || null
+    rules.value.preview_target_chat_type =
+      type === 'group' || type === 'supergroup' || type === 'channel' ? type : null
   }
 })
 watch(
-  () => rules.value.preview_account_id,
+  [dialogVisible, () => form.rules, () => rules.value.preview_account_id],
   () => void loadPreviewGroups()
 )
+watch(
+  dialogVisible,
+  () => {
+    editorGeneration++
+    if (!dialogVisible.value) {
+      previewGroupsGeneration++
+      previewGroupsLoading.value = false
+      libraryDialogVisible.value = false
+    }
+  },
+  { flush: 'sync' }
+)
+watch(libraryDialogVisible, () => libraryGeneration++, { flush: 'sync' })
+onBeforeUnmount(() => {
+  active = false
+  listGeneration++
+  librariesGeneration++
+  accountsGeneration++
+  previewGroupsGeneration++
+  editorGeneration++
+  libraryGeneration++
+})
 const loadTemplates = async () => {
+  const generation = ++listGeneration
   loading.value = true
   try {
     const res = await GetTgDownloadTemplates()
+    if (!active || generation !== listGeneration) return
     templates.value = res.data?.list || []
+    loadError.value = ''
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message || e?.message || '加载任务模板失败')
+    if (active && generation === listGeneration) {
+      loadError.value = e?.response?.data?.message || e?.message || '加载任务模板失败'
+      ElMessage.error(loadError.value)
+    }
   } finally {
-    loading.value = false
+    if (active && generation === listGeneration) loading.value = false
   }
 }
 const loadKeywordLibraries = async () => {
+  const generation = ++librariesGeneration
   try {
     const res = await GetTgKeywordLibraries()
+    if (!active || generation !== librariesGeneration) return
     keywordLibraries.value = res.data?.list || []
   } catch (e: any) {
+    if (!active || generation !== librariesGeneration) return
     ElMessage.error(e?.response?.data?.message || e?.message || '加载词库失败')
   }
 }
@@ -262,8 +319,17 @@ const addLibraryKeyword = () => {
   if (value && !libraryForm.keywords.includes(value)) libraryForm.keywords.push(value)
   libraryKeywordDraft.value = ''
 }
+const handleLibraryKeywordKeydown = (event: KeyboardEvent) => {
+  if (event.key !== 'Enter' || event.isComposing) return
+  event.preventDefault()
+  addLibraryKeyword()
+}
 const saveLibrary = async () => {
-  if (!libraryForm.name.trim() || !libraryForm.keywords.length || librarySaving.value) return
+  if (librarySaving.value) return
+  addLibraryKeyword()
+  if (!libraryForm.name.trim() || !libraryForm.keywords.length) return
+  const currentEditor = editorGeneration
+  const currentLibrary = libraryGeneration
   librarySaving.value = true
   try {
     const res = await SaveTgKeywordLibrary({
@@ -271,12 +337,16 @@ const saveLibrary = async () => {
       name: libraryForm.name.trim(),
       keywords: [...libraryForm.keywords]
     })
+    if (!active) return
     await loadKeywordLibraries()
-    rules.value.keyword_library_id = res.data.id
-    libraryDialogVisible.value = false
+    if (!active) return
+    if (currentEditor === editorGeneration && currentLibrary === libraryGeneration) {
+      rules.value.keyword_library_id = res.data.id
+      libraryDialogVisible.value = false
+    }
     ElMessage.success('词库已保存')
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message || e?.message || '保存词库失败')
+    if (active) ElMessage.error(e?.response?.data?.message || e?.message || '保存词库失败')
   } finally {
     librarySaving.value = false
   }
@@ -297,7 +367,6 @@ const resetForm = () => {
 const openCreate = () => {
   resetForm()
   dialogVisible.value = true
-  void loadPreviewGroups()
 }
 const openEdit = (template: TgDownloadTemplate) => {
   form.id = template.id
@@ -312,7 +381,6 @@ const openEdit = (template: TgDownloadTemplate) => {
   excludeKeywordDraft.value = ''
   activeTab.value = 'download'
   dialogVisible.value = true
-  void loadPreviewGroups()
 }
 const copyTemplate = (template: TgDownloadTemplate) => {
   openEdit(template)
@@ -322,11 +390,14 @@ const copyTemplate = (template: TgDownloadTemplate) => {
 }
 const saveTemplate = async () => {
   if (!form.name.trim() || saving.value) return
+  addTag(form.caption_keywords, keywordDraft)
+  addTag(rules.value.exclude_keywords, excludeKeywordDraft)
+  const currentEditor = editorGeneration
   saving.value = true
   try {
     const currentRules = normalizeRules(form.rules)
     currentRules.exclude_keywords = [...rules.value.exclude_keywords]
-    currentRules.checksum = currentRules.checksum_mode || currentRules.checksum
+    currentRules.checksum = checksumMode(currentRules)
     await SaveTgDownloadTemplate({
       ...form,
       name: form.name.trim(),
@@ -334,17 +405,19 @@ const saveTemplate = async () => {
       caption_keywords: [...form.caption_keywords],
       rules: currentRules
     })
-    dialogVisible.value = false
+    if (!active) return
+    if (currentEditor === editorGeneration) dialogVisible.value = false
     ElMessage.success('模板已保存')
     await loadTemplates()
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message || e?.message || '保存模板失败')
+    if (active) ElMessage.error(e?.response?.data?.message || e?.message || '保存模板失败')
   } finally {
     saving.value = false
   }
 }
 const deleteTemplate = async (template: TgDownloadTemplate) => {
   if (deletingId.value) return
+  deletingId.value = template.id
   try {
     await ElMessageBox.confirm('确认删除模板“' + template.name + '”？', '删除任务模板', {
       type: 'warning',
@@ -352,16 +425,18 @@ const deleteTemplate = async (template: TgDownloadTemplate) => {
       cancelButtonText: '取消'
     })
   } catch (action) {
-    if (action !== 'cancel' && action !== 'close') ElMessage.error('删除确认失败')
+    deletingId.value = null
+    if (active && action !== 'cancel' && action !== 'close') ElMessage.error('删除确认失败')
     return
   }
-  deletingId.value = template.id
   try {
+    if (!active) return
     await DeleteTgDownloadTemplate({ id: template.id })
+    if (!active) return
     templates.value = templates.value.filter((item) => item.id !== template.id)
     ElMessage.success('模板已删除')
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message || e?.message || '删除模板失败')
+    if (active) ElMessage.error(e?.response?.data?.message || e?.message || '删除模板失败')
   } finally {
     deletingId.value = null
   }
@@ -371,10 +446,12 @@ const removeReplacement = (index: number) => rules.value.caption_replacements.sp
 const applyPreset = (preset: 'download' | 'publish' | 'forward') => {
   if (preset === 'download') {
     rules.value.publish_mode = 'none'
+    rules.value.preview_enabled = false
+    rules.value.cleanup_local_files = false
     rules.value.download_mode = 'both'
     rules.value.group_mode = 'auto'
     rules.value.include_album_siblings = true
-    rules.value.checksum = 'sha256'
+    rules.value.checksum = 'none'
     rules.value.checksum_mode = 'none'
     return
   }
@@ -399,14 +476,11 @@ const mediaLabel = (types: string[]) =>
     : '全部媒体'
 const rulesLabel = (template: TgDownloadTemplate) => {
   const current = normalizeRules(template.rules)
-  return current.publish_mode === 'none'
-    ? '下载到本地'
-    : '下载并' +
-        (current.publish_mode === 'cover_reply'
-          ? '封面回复'
-          : current.publish_mode === 'forward'
-            ? '原样转发'
-            : '发布')
+  if (current.publish_mode === 'none') {
+    return current.preview_enabled ? '下载并发布视频预览' : '下载到本地'
+  }
+  if (current.publish_mode === 'forward') return '原样转发'
+  return current.publish_mode === 'cover_reply' ? '下载并封面回复' : '下载并发布'
 }
 const backfillLabel = (template: TgDownloadTemplate) => {
   const current = normalizeRules(template.rules)
@@ -442,9 +516,11 @@ onMounted(() => {
         show-overflow-tooltip
       /><ElTableColumn label="下载规则" min-width="230"
         ><template #default="{ row }"
-          ><div>{{ backfillLabel(row) }} · {{ row.order === 'asc' ? '旧到新' : '新到旧' }}</div
+          ><div
+            >{{ backfillLabel(row as TgDownloadTemplate) }} ·
+            {{ row.order === 'asc' ? '旧到新' : '新到旧' }}</div
           ><div class="tg-template__muted"
-            >{{ mediaLabel(row.media_types) }} · {{ rulesLabel(row) }}</div
+            >{{ mediaLabel(row.media_types) }} · {{ rulesLabel(row as TgDownloadTemplate) }}</div
           ></template
         ></ElTableColumn
       ><ElTableColumn label="标题关键词" min-width="180" show-overflow-tooltip
@@ -454,13 +530,14 @@ onMounted(() => {
       ><ElTableColumn label="操作" width="290" fixed="right"
         ><template #default="{ row }"
           ><div class="tg-template__actions"
-            ><BaseButton size="small" @click="openEdit(row)">编辑</BaseButton
-            ><BaseButton size="small" @click="copyTemplate(row)">复制</BaseButton
+            ><BaseButton size="small" @click="openEdit(row as TgDownloadTemplate)">编辑</BaseButton
+            ><BaseButton size="small" @click="copyTemplate(row as TgDownloadTemplate)"
+              >复制</BaseButton
             ><BaseButton
               size="small"
               type="danger"
               :loading="deletingId === row.id"
-              @click="deleteTemplate(row)"
+              @click="deleteTemplate(row as TgDownloadTemplate)"
               >删除</BaseButton
             ></div
           ></template
@@ -621,8 +698,14 @@ onMounted(() => {
                 ></div
               ><div class="tg-template__field"
                 ><span>整组完成后删除本地文件</span
-                ><ElSwitch v-model="rules.cleanup_local_files" /></div
-            ></ElTabPane>
+                ><ElSwitch
+                  v-model="rules.cleanup_local_files"
+                  :disabled="isForwardMode || rules.publish_mode === 'none'"
+                /><span class="tg-template__hint"
+                  >仅在主发布和预览均确认后清理，单独发布预览时保留原件。</span
+                ></div
+              ></ElTabPane
+            >
             <ElTabPane label="标题与封面" name="caption"
               ><div class="tg-template__field"
                 ><span>标题来源</span
@@ -736,13 +819,22 @@ onMounted(() => {
                 ><span>发送间隔（秒）</span
                 ><ElInputNumber v-model="rules.send_interval_secs" :min="0" :max="3600" /></div
               ><div class="tg-template__field"
-                ><span>失败重试次数</span
-                ><ElInputNumber v-model="rules.retry_limit" :min="0" :max="20" /></div
+                ><span>下载失败重试次数</span
+                ><ElInputNumber
+                  v-model="rules.retry_limit"
+                  :min="0"
+                  :max="20"
+                  :disabled="isForwardMode"
+                />
+                <span class="tg-template__hint"
+                  >仅重试媒体下载时的临时网络或服务端错误。发布结果不明时请先核对目标群。</span
+                ></div
               ><ElDivider content-position="left">视频预览</ElDivider
               ><p class="tg-template__hint"
-                >开启后，每个视频会先生成一个短预览并发布到指定会话，再按规则发布原视频。预览图片按时间分段抽帧，原始文案可一起保留。</p
+                >有主发布时，先发布原媒体，再向预览目标发送短视频和回复图片。仅下载模式也可单独发布预览。原样转发不下载原件，无法生成预览。</p
               ><div class="tg-template__field"
-                ><span>上传视频预览</span><ElSwitch v-model="rules.preview_enabled" /></div
+                ><span>上传视频预览</span
+                ><ElSwitch v-model="rules.preview_enabled" :disabled="isForwardMode" /></div
               ><template v-if="rules.preview_enabled"
                 ><div class="tg-template__field"
                   ><span>预览视频时长（秒）</span
@@ -776,8 +868,11 @@ onMounted(() => {
                     controls-position="right"
                   /><span class="tg-template__hint">例如设置 60，表示每 60 秒取一帧。</span></div
                 ><div class="tg-template__field"
-                  ><span>发送账号</span
-                  ><ElSelect v-model="rules.preview_account_id" placeholder="选择已登录 TG 账号"
+                  ><span>{{ rules.upload_mode === 'bot' ? '查询群组的账号' : '发送账号' }}</span
+                  ><ElSelect
+                    v-model="rules.preview_account_id"
+                    placeholder="选择已登录 TG 账号"
+                    @change="handlePreviewAccountChange"
                     ><ElOption
                       v-for="account in tgAccounts"
                       :key="account.id"
@@ -794,9 +889,11 @@ onMounted(() => {
                       :key="group.peer_id + ':' + group.chat_type"
                       :label="group.title || group.username || group.peer_id"
                       :value="group.peer_id + ':' + group.chat_type" /></ElSelect
-                  ><span class="tg-template__hint"
-                    >列表来自所选发送账号已加入的群组和频道。</span
-                  ></div
+                  ><span class="tg-template__hint">{{
+                    rules.upload_mode === 'bot'
+                      ? '使用任务选择的机器人发送，请确认机器人在预览目标有发言权限。'
+                      : '列表来自所选发送账号已加入的群组和频道。'
+                  }}</span></div
                 ><div class="tg-template__field"
                   ><span>预览文案</span
                   ><ElSelect v-model="rules.preview_caption_mode"
@@ -833,7 +930,7 @@ onMounted(() => {
         <ElInput
           v-model="libraryKeywordDraft"
           placeholder="输入关键词后按回车"
-          @keydown.enter.prevent="addLibraryKeyword"
+          @keydown="handleLibraryKeywordKeydown"
         />
         <div class="tg-template__tags">
           <ElTag
@@ -850,7 +947,10 @@ onMounted(() => {
         <BaseButton
           type="primary"
           :loading="librarySaving"
-          :disabled="!libraryForm.name.trim() || !libraryForm.keywords.length"
+          :disabled="
+            !libraryForm.name.trim() ||
+            (!libraryForm.keywords.length && !libraryKeywordDraft.trim())
+          "
           @click="saveLibrary"
           >保存词库</BaseButton
         >

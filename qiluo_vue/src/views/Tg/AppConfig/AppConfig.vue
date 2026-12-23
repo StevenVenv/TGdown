@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { computed, ref, onMounted, onBeforeUnmount } from 'vue'
 import { GetTgAppConfig, SaveTgAppConfig } from '@/api/tgappconfig'
 import { ContentWrap } from '@/components/ContentWrap'
 import { BaseButton } from '@/components/Button'
@@ -8,9 +8,11 @@ import { ElAlert, ElMessage, ElForm, ElFormItem, ElInput, ElInputNumber } from '
 const loading = ref(false)
 const saving = ref(false)
 const loadError = ref('')
+const busy = computed(() => loading.value || saving.value)
+let active = true
 
 const form = ref({
-  app_id: 2040,
+  app_id: 2040 as number | undefined,
   app_hash: '',
   remark: ''
 })
@@ -26,23 +28,33 @@ const load = async () => {
   loadError.value = ''
   try {
     const res = await GetTgAppConfig()
-    if (res) {
-      form.value.app_id = res.data.configured ? res.data.app_id : res.data.effective_app_id
-      savedHashMask.value = res.data.app_hash
-      configured.value = res.data.configured
-      usingFallback.value = res.data.using_fallback
-      effectiveAppId.value = res.data.effective_app_id
-      form.value.remark = res.data.remark || ''
-    }
+    if (!active) return
+    if (!res?.data) throw new Error('应用配置读取失败，请重试')
+    form.value.app_hash = ''
+    form.value.app_id = res.data.configured ? res.data.app_id : res.data.effective_app_id
+    savedHashMask.value = res.data.app_hash
+    configured.value = res.data.configured
+    usingFallback.value = res.data.using_fallback
+    effectiveAppId.value = res.data.effective_app_id
+    form.value.remark = res.data.remark || ''
   } catch (e: any) {
+    if (!active) return
     loadError.value = e?.response?.data?.message || e?.message || '应用配置读取失败，请重试'
   } finally {
-    loading.value = false
+    if (active) loading.value = false
   }
 }
 
 const handleSave = async () => {
   if (loadError.value || loading.value || saving.value) return
+  if (
+    !Number.isInteger(form.value.app_id) ||
+    Number(form.value.app_id) < 1 ||
+    Number(form.value.app_id) > 2147483647
+  ) {
+    ElMessage.warning('API ID 必须是 1 至 2147483647 之间的整数')
+    return
+  }
   const hash = form.value.app_hash.trim()
   if (hash && !/^[0-9a-fA-F]{32}$/.test(hash)) {
     ElMessage.warning('API Hash 必须是 32 位十六进制字符串')
@@ -55,22 +67,30 @@ const handleSave = async () => {
   saving.value = true
   try {
     const payload: { app_id: number; app_hash?: string; remark?: string } = {
-      app_id: form.value.app_id,
+      app_id: Number(form.value.app_id),
       remark: form.value.remark
     }
     if (hash) payload.app_hash = hash
     await SaveTgAppConfig(payload)
+    if (!active) return
     ElMessage.success('保存成功')
     form.value.app_hash = ''
     await load()
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message || '保存失败')
+    if (active) ElMessage.error(e?.response?.data?.message || e?.message || '保存失败')
   } finally {
-    saving.value = false
+    if (active) saving.value = false
   }
 }
 
+const handleReset = () => {
+  if (!busy.value) return load()
+}
+
 onMounted(load)
+onBeforeUnmount(() => {
+  active = false
+})
 </script>
 
 <template>
@@ -101,11 +121,19 @@ onMounted(load)
       :title="loadError"
     />
 
-    <ElForm :model="form" label-width="100px" style="max-width: 560px" v-loading="loading">
+    <ElForm
+      :model="form"
+      :disabled="busy"
+      label-width="100px"
+      style="max-width: 560px"
+      v-loading="loading"
+    >
       <ElFormItem label="API ID">
         <ElInputNumber
           v-model="form.app_id"
           :min="1"
+          :max="2147483647"
+          :precision="0"
           controls-position="right"
           style="width: 100%"
         />
@@ -134,7 +162,7 @@ onMounted(load)
           @click="handleSave"
           >保存</BaseButton
         >
-        <BaseButton class="ml-8px" @click="load">重置</BaseButton>
+        <BaseButton class="ml-8px" :disabled="busy" @click="handleReset">重置</BaseButton>
       </ElFormItem>
     </ElForm>
   </ContentWrap>

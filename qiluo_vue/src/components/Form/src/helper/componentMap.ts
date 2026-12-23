@@ -1,4 +1,5 @@
 import type { Component } from 'vue'
+import { defineAsyncComponent } from 'vue'
 import {
   ElCascader,
   ElCheckboxGroup,
@@ -21,11 +22,19 @@ import {
   ElUpload
 } from 'element-plus'
 import { InputPassword } from '@/components/InputPassword'
-import { Editor } from '@/components/Editor'
-import { JsonEditor } from '@/components/JsonEditor'
-import { IconPicker } from '@/components/IconPicker'
 import { IAgree } from '@/components/IAgree'
-import { ComponentName } from '../types'
+import type { ComponentName } from '../types'
+
+// Most forms only use basic controls; load editors and icon catalogs when their field is rendered.
+const Editor = defineAsyncComponent(() =>
+  import('@/components/Editor').then((module) => module.Editor)
+)
+const JsonEditor = defineAsyncComponent(() =>
+  import('@/components/JsonEditor').then((module) => module.JsonEditor)
+)
+const IconPicker = defineAsyncComponent(() =>
+  import('@/components/IconPicker').then((module) => module.IconPicker)
+)
 
 const componentMap: Recordable<Component, ComponentName> = {
   RadioGroup: ElRadioGroup,

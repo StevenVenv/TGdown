@@ -1,5 +1,5 @@
 <script setup lang="tsx">
-import { ref, watch } from 'vue'
+import { ref, watch, onBeforeUnmount } from 'vue'
 import { GetTgGroups, GetTgGroupAvatar } from '@/api/tglogin'
 import type { TgChatItem } from '@/api/tglogin'
 import { Dialog } from '@/components/Dialog'
@@ -32,8 +32,19 @@ const open = async (id: string, name: string) => {
   await load()
 }
 
-watch(visible, (show) => {
-  if (!show) loadGeneration++
+watch(
+  visible,
+  (show) => {
+    if (!show) {
+      loadGeneration++
+      loading.value = false
+    }
+  },
+  { flush: 'sync' }
+)
+onBeforeUnmount(() => {
+  loadGeneration++
+  avatarCache.clear()
 })
 
 const load = async () => {
@@ -82,7 +93,7 @@ const load = async () => {
     ElMessage.error(e?.message || '加载失败')
     list.value = []
   } finally {
-    loading.value = false
+    if (generation === loadGeneration) loading.value = false
   }
 }
 
@@ -106,7 +117,7 @@ defineExpose({ open })
     <div v-else class="max-h-400px overflow-auto">
       <div
         v-for="item in list"
-        :key="item.peer_id"
+        :key="[item.chat_type, item.peer_id].join(':')"
         class="flex items-center justify-between py-8px border-b border-gray-100"
       >
         <div class="flex items-center gap-8px min-w-0">

@@ -1,7 +1,8 @@
 import { useI18n } from '@/hooks/web/useI18n'
 import { Table, TableExpose, TableProps, TableSetProps, TableColumn } from '@/components/Table'
 import { ElTable, ElMessageBox, ElMessage } from 'element-plus'
-import { ref, watch, unref, nextTick, onMounted } from 'vue'
+import { ref, watch, unref, nextTick, onMounted, onBeforeUnmount } from 'vue'
+import { getRequestErrorMessage } from '@/utils/requestError'
 
 const { t } = useI18n()
 
@@ -21,30 +22,27 @@ export const useTable = (config: UseTableConfig) => {
   const { immediate = true } = config
 
   const loading = ref(false)
+  const loadError = ref('')
   const page_num = ref(1)
   const page_size = ref(10)
   const total = ref(0)
   const dataList = ref<any[]>([])
+  let active = true
+  let requestGeneration = 0
+  let deleting = false
 
-  watch(
-    () => page_num.value,
-    () => {
-      methods.getList()
+  watch([page_num, page_size], ([page, size], [, previousSize]) => {
+    if (size !== previousSize && page !== 1) {
+      page_num.value = 1
+      return
     }
-  )
+    void methods.getList()
+  })
 
-  watch(
-    () => page_size.value,
-    () => {
-      // 当前页不为1时，修改页数后会导致多次调用getList方法
-      if (unref(page_num) === 1) {
-        methods.getList()
-      } else {
-        page_num.value = 1
-        methods.getList()
-      }
-    }
-  )
+  onBeforeUnmount(() => {
+    active = false
+    requestGeneration++
+  })
 
   onMounted(() => {
     if (immediate) {
@@ -77,17 +75,23 @@ export const useTable = (config: UseTableConfig) => {
      * 获取表单数据
      */
     getList: async () => {
+      if (!active) return
+      const generation = ++requestGeneration
       loading.value = true
       try {
         const res = await config?.fetchDataApi()
+        if (!active || generation !== requestGeneration) return
         if (res) {
           dataList.value = res.list
           total.value = res.total || 0
+          loadError.value = ''
         }
       } catch (err) {
-        console.log('fetchDataApi error')
+        if (active && generation === requestGeneration) {
+          loadError.value = getRequestErrorMessage(err, '加载数据失败，请重试')
+        }
       } finally {
-        loading.value = false
+        if (active && generation === requestGeneration) loading.value = false
       }
     },
 
@@ -150,38 +154,32 @@ export const useTable = (config: UseTableConfig) => {
     // 删除数据
     delList: async (idsLength: number) => {
       const { fetchDelApi } = config
-      if (!fetchDelApi) {
-        console.warn('fetchDelApi is undefined')
-        return
-      }
-      ElMessageBox.confirm(t('common.delMessage'), t('common.delWarning'), {
-        confirmButtonText: t('common.delOk'),
-        cancelButtonText: t('common.delCancel'),
-        type: 'warning'
-      })
-        .then(async () => {
-          const res = await fetchDelApi()
-          if (res) {
-            ElMessage.success(t('common.delSuccess'))
-
-            // 计算出临界点
-            const current =
-              unref(total) % unref(page_size) === idsLength || unref(page_size) === 1
-                ? unref(page_num) > 1
-                  ? unref(page_num) - 1
-                  : unref(page_num)
-                : unref(page_num)
-
-            page_num.value = current
-            methods.getList()
-          }
-        })
-        .catch(() => {
-          ElMessage({
-            type: 'info',
-            message: t('common.delCancel')
+      if (!fetchDelApi || !active || deleting) return
+      deleting = true
+      try {
+        try {
+          await ElMessageBox.confirm(t('common.delMessage'), t('common.delWarning'), {
+            confirmButtonText: t('common.delOk'),
+            cancelButtonText: t('common.delCancel'),
+            type: 'warning'
           })
-        })
+        } catch {
+          return
+        }
+        if (!active) return
+        const res = await fetchDelApi()
+        if (!active || !res) return
+        ElMessage.success(t('common.delSuccess'))
+        const remaining = Math.max(0, total.value - idsLength)
+        const lastPage = Math.max(1, Math.ceil(remaining / page_size.value))
+        const current = Math.min(page_num.value, lastPage)
+        if (page_num.value === current) await methods.getList()
+        else page_num.value = current
+      } catch (error) {
+        if (active) ElMessage.error(getRequestErrorMessage(error, '删除失败，请重试'))
+      } finally {
+        deleting = false
+      }
     }
   }
 
@@ -193,7 +191,8 @@ export const useTable = (config: UseTableConfig) => {
       page_size,
       total,
       dataList,
-      loading
+      loading,
+      loadError
     }
   }
 }
