@@ -17,7 +17,7 @@ sea-orm ={ version =  "1.1.20", features = [
   "runtime-tokio-rustls",
   "macros",
 ] }
-serde = "1.0.228"
+serde = { version = "1.0.228", features = ["rc"] }
 serde_json = "1.0.149"
 serde_variant = "0.1.3"
 serde_yaml = "0.9.34"
@@ -80,11 +80,7 @@ tokio-stream = "0.1.18"
 async_static = "0.1.3"
 byte-unit = "5.2.0"
 base64 = "0.22.1" 
-sha1 = "0.11.0"
-serde-xml-rs = "0.8.2"
 md-5 = "0.10.6"
-aes = "0.8.4"
-cbc = "0.1.2"
 dashmap = "6.1.0" 
 bb8-redis = "0.26.0"
 tokio-rustls = "0.26.4"
@@ -94,10 +90,7 @@ parking_lot = "0.12.5"
 ordered-float = "5.3.0"
 
 [features]
-# Production uses MySQL. Keep SeaORM's SQLite driver opt-in because Telegram
-# sessions already embed libsql's SQLite implementation; enabling both bundled
-# SQLite libraries causes duplicate sqlite3_* symbols at Linux link time.
-default = []
+default = ["sqlite"]
 sqlite = ["sea-orm/sqlx-sqlite"]
 
 [target.x86_64-unknown-linux-musl.dependencies]

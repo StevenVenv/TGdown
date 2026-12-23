@@ -53,20 +53,6 @@ END;
 $$;
 
 
---
--- Name: on_update_current_timestamp_wx_materials(); Type: FUNCTION; Schema: qiluoopen; Owner: -
---
-
-CREATE FUNCTION qiluoopen.on_update_current_timestamp_wx_materials() RETURNS trigger
-    LANGUAGE plpgsql
-    AS $$
-BEGIN
-   NEW.synced_at = now();
-   RETURN NEW;
-END;
-$$;
-
-
 SET default_tablespace = '';
 
 SET default_table_access_method = heap;
@@ -575,259 +561,6 @@ CREATE TABLE qiluoopen.test_data_scope (
 
 
 --
--- Name: wx_accounts; Type: TABLE; Schema: qiluoopen; Owner: -
---
-
-CREATE TABLE qiluoopen.wx_accounts (
-    id bigint NOT NULL,
-    app_id character varying(128) NOT NULL,
-    app_secret character varying(256) NOT NULL,
-    account_name character varying(128) NOT NULL,
-    account_type smallint NOT NULL,
-    original_id character varying(128),
-    wechat_id character varying(128),
-    status smallint,
-    message_mode smallint NOT NULL,
-    access_token character varying(512),
-    token_expires_at timestamp with time zone,
-    server_url character varying(512),
-    token character varying(128),
-    encoding_aes_key character varying(256),
-    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
-);
-
-
---
--- Name: wx_auto_replies; Type: TABLE; Schema: qiluoopen; Owner: -
---
-
-CREATE TABLE qiluoopen.wx_auto_replies (
-    id bigint NOT NULL,
-    account_id bigint NOT NULL,
-    reply_type smallint NOT NULL,
-    keyword character varying(256),
-    match_type smallint,
-    message_type character(32) NOT NULL,
-    content text,
-    media_id character varying(128),
-    title character varying(256),
-    description text,
-    pic_url character varying(512),
-    url character varying(512),
-    music_url character varying(512),
-    hq_music_url character varying(512),
-    thumb_media_id character varying(128),
-    status smallint,
-    priority bigint,
-    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
-);
-
-
---
--- Name: wx_materials; Type: TABLE; Schema: qiluoopen; Owner: -
---
-
-CREATE TABLE qiluoopen.wx_materials (
-    id bigint NOT NULL,
-    account_id bigint NOT NULL,
-    media_type character(32) NOT NULL,
-    media_id character varying(128),
-    name character varying(256),
-    url character varying(512),
-    local_path character varying(512),
-    file_size bigint,
-    content_type character varying(128),
-    width bigint,
-    height bigint,
-    duration bigint,
-    description text,
-    title character varying(256),
-    introduction character varying(512),
-    thumb_media_id character varying(128),
-    thumb_url character varying(512),
-    content_source_url character varying(512),
-    digest character varying(512),
-    author character varying(128),
-    content text,
-    news_items text,
-    is_permanent smallint DEFAULT '0'::smallint NOT NULL,
-    sync_status smallint DEFAULT '0'::smallint NOT NULL,
-    synced_at timestamp with time zone,
-    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
-);
-
-
---
--- Name: wx_menus; Type: TABLE; Schema: qiluoopen; Owner: -
---
-
-CREATE TABLE qiluoopen.wx_menus (
-    id bigint NOT NULL,
-    account_id bigint NOT NULL,
-    parent_id bigint,
-    menu_name character varying(128) NOT NULL,
-    menu_type character(32) NOT NULL,
-    menu_key character varying(128),
-    url character varying(512),
-    media_id character varying(128),
-    appid character varying(128),
-    pagepath character varying(256),
-    article_id character varying(128),
-    sort_order bigint,
-    status smallint,
-    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
-);
-
-
---
--- Name: wx_messages; Type: TABLE; Schema: qiluoopen; Owner: -
---
-
-CREATE TABLE qiluoopen.wx_messages (
-    id bigint NOT NULL,
-    account_id bigint NOT NULL,
-    openid character varying(128) NOT NULL,
-    msg_id bigint,
-    msg_type character(32) NOT NULL,
-    direction smallint NOT NULL,
-    content text,
-    media_id character varying(128),
-    pic_url character varying(512),
-    voice_format character(32),
-    recognition text,
-    thumb_media_id character varying(128),
-    msg_title character varying(256),
-    msg_description text,
-    link_url character varying(512),
-    event_type character(64),
-    event_key character varying(256),
-    reply_msg_id bigint,
-    is_auto_reply smallint,
-    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
-);
-
-
---
--- Name: wx_pay_orders; Type: TABLE; Schema: qiluoopen; Owner: -
---
-
-CREATE TABLE qiluoopen.wx_pay_orders (
-    id bigint NOT NULL,
-    account_id bigint NOT NULL,
-    out_trade_no character varying(64) NOT NULL,
-    transaction_id character varying(64),
-    openid character varying(128) NOT NULL,
-    body character varying(256) NOT NULL,
-    total_fee bigint NOT NULL,
-    fee_type character(16),
-    trade_type character(32) NOT NULL,
-    spbill_create_ip character varying(64),
-    notify_url character varying(512) NOT NULL,
-    prepay_id character varying(64),
-    code_url character varying(512),
-    mch_id character varying(64) NOT NULL,
-    trade_state character(32),
-    trade_state_desc character varying(256),
-    attach text,
-    time_expire timestamp with time zone,
-    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
-);
-
-
---
--- Name: wx_pay_refunds; Type: TABLE; Schema: qiluoopen; Owner: -
---
-
-CREATE TABLE qiluoopen.wx_pay_refunds (
-    id bigint NOT NULL,
-    account_id bigint NOT NULL,
-    out_trade_no character varying(64) NOT NULL,
-    out_refund_no character varying(64) NOT NULL,
-    transaction_id character varying(64),
-    refund_id character varying(64),
-    total_fee bigint NOT NULL,
-    refund_fee bigint NOT NULL,
-    refund_reason character varying(256),
-    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
-);
-
-
---
--- Name: wx_template_logs; Type: TABLE; Schema: qiluoopen; Owner: -
---
-
-CREATE TABLE qiluoopen.wx_template_logs (
-    id bigint NOT NULL,
-    account_id bigint NOT NULL,
-    template_id character varying(128) NOT NULL,
-    openid character varying(128) NOT NULL,
-    content text,
-    miniprogram_appid character varying(128),
-    miniprogram_pagepath character varying(256),
-    msg_id bigint,
-    errcode bigint,
-    errmsg character varying(512),
-    status smallint,
-    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
-);
-
-
---
--- Name: wx_templates; Type: TABLE; Schema: qiluoopen; Owner: -
---
-
-CREATE TABLE qiluoopen.wx_templates (
-    id bigint NOT NULL,
-    account_id bigint NOT NULL,
-    template_id character varying(128) NOT NULL,
-    title character varying(256),
-    industry character varying(128),
-    content text,
-    example text,
-    template_type character(32),
-    status smallint,
-    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
-);
-
-
---
--- Name: wx_users; Type: TABLE; Schema: qiluoopen; Owner: -
---
-
-CREATE TABLE qiluoopen.wx_users (
-    id bigint NOT NULL,
-    account_id bigint NOT NULL,
-    openid character varying(128) NOT NULL,
-    unionid character varying(128),
-    nickname character varying(128),
-    sex smallint,
-    city character varying(64),
-    country character varying(64),
-    province character varying(64),
-    language character varying(64),
-    headimgurl character varying(512),
-    subscribe_time timestamp with time zone,
-    unsubscribe_time timestamp with time zone,
-    subscribe_status smallint,
-    remark character varying(256),
-    subscribe_scene character varying(128),
-    qr_scene character varying(128),
-    qr_scene_str character varying(256),
-    last_interact_time timestamp with time zone,
-    message_count bigint,
-    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
-);
-
-
---
 -- Name: sys_mail_log id; Type: DEFAULT; Schema: qiluoopen; Owner: -
 --
 
@@ -928,27 +661,6 @@ COPY qiluoopen.sys_api_permission (id, api, method, apiname, logcache, remark, s
 7252729164858299392	/sys/role/user_role_name_list                                                                                                                                                                                                                                  	Get       	获取用户拥有的角色名称列表       	0	\N	14	2024-10-18 01:16:22+00
 7252738573697192960	/sys/dept/user_dept_name_list                                                                                                                                                                                                                                  	Get       	获取用户拥有的部门名称列表       	0	\N	44	2024-10-18 01:53:45+00
 7253067149336286208	/sys/user/update_role_or_dept                                                                                                                                                                                                                                  	Post      	更新用户拥有的用户部门和用户角色    	0	\N	57	2024-10-18 23:39:24+00
-7348333842530210816	/wechat/wxaccounts/del                                                                                                                                                                                                                                         	Delete    	删除微信公众号             	0	\N	76	2025-07-08 20:55:13+00
-7348333842559570944	/wechat/wxaccounts/edit                                                                                                                                                                                                                                        	Put       	编辑微信公众号             	0	\N	77	2025-07-08 20:55:14+00
-7348333842567959552	/wechat/wxaccounts/list                                                                                                                                                                                                                                        	Get       	获取微信公众号列表           	0	\N	78	2025-07-08 20:55:14+00
-7348333842572153856	/wechat/wxaccounts/add                                                                                                                                                                                                                                         	Post      	添加微信公众号             	0	\N	79	2025-07-08 20:55:14+00
-7348333842584736768	/wechat/wxautoreplies/add                                                                                                                                                                                                                                      	Post      	添加自动回复              	0	\N	80	2025-07-08 20:55:14+00
-7348333842609902592	/wechat/wxautoreplies/del                                                                                                                                                                                                                                      	Delete    	删除自动回复              	0	\N	81	2025-07-08 20:55:14+00
-7348333842635068416	/wechat/wxautoreplies/list                                                                                                                                                                                                                                     	Get       	获取自动回复列表            	0	\N	82	2025-07-08 20:55:14+00
-7348333843008361472	/wechat/wxautoreplies/edit                                                                                                                                                                                                                                     	Put       	编辑自动回复              	0	\N	83	2025-07-08 20:55:14+00
-7348333843016750080	/wechat/wxmenus/list                                                                                                                                                                                                                                           	Get       	获取微信菜单列表            	0	\N	84	2025-07-08 20:55:14+00
-7348333843071276032	/wechat/wxmenus/del                                                                                                                                                                                                                                            	Delete    	删除微信菜单              	0	\N	85	2025-07-08 20:55:14+00
-7348333843075470336	/wechat/wxmenus/pull_menu                                                                                                                                                                                                                                      	Post      	发布菜单到微信             	0	\N	86	2025-07-08 20:55:14+00
-7348333843092247552	/wechat/wxmenus/add                                                                                                                                                                                                                                            	Post      	添加微信菜单              	0	\N	87	2025-07-08 20:55:14+00
-7348333843100636160	/wechat/wxmenus/edit                                                                                                                                                                                                                                           	Put       	编辑微信菜单              	0	\N	88	2025-07-08 20:55:14+00
-7348333843104830464	/wechat/wxmessages/list                                                                                                                                                                                                                                        	Get       	获取微信消息列表            	0	\N	89	2025-07-08 20:55:14+00
-7348333843125801984	/wechat/wxmessages/edit                                                                                                                                                                                                                                        	Put       	编辑微信消息              	0	\N	90	2025-07-08 20:55:14+00
-7348333843138384896	/wechat/wxmessages/del                                                                                                                                                                                                                                         	Delete    	删除微信消息              	0	\N	91	2025-07-08 20:55:14+00
-7348333843150967808	/wechat/wxmessages/add                                                                                                                                                                                                                                         	Post      	添加微信消息              	0	\N	92	2025-07-08 20:55:14+00
-7348333843159356416	/wechat/wxusers/add                                                                                                                                                                                                                                            	Post      	添加微信用户              	0	\N	93	2025-07-08 20:55:14+00
-7348333843167745024	/wechat/wxusers/edit                                                                                                                                                                                                                                           	Put       	编辑微信用户              	0	\N	94	2025-07-08 20:55:14+00
-7348333843180327936	/wechat/wxusers/del                                                                                                                                                                                                                                            	Delete    	删除微信用户              	0	\N	95	2025-07-08 20:55:14+00
-7348333843184522240	/wechat/wxusers/list                                                                                                                                                                                                                                           	Get       	获取微信用户列表            	0	\N	96	2025-07-08 20:55:14+00
 7385368752226735104	/test/test_api/list                                                                                                                                                                                                                                            	Get       	获取列表                	0	\N	75	2025-10-19 01:38:44+00
 7385368752235123712	/test/test_api/del                                                                                                                                                                                                                                             	Delete    	删除TestApi           	0	\N	76	2025-10-19 01:38:44+00
 7385368752239318016	/test/test_api/add                                                                                                                                                                                                                                             	Post      	添加TestApi           	0	\N	77	2025-10-19 01:38:44+00
@@ -1062,42 +774,10 @@ COPY qiluoopen.sys_api_permission (id, api, method, apiname, logcache, remark, s
 7463953203151672320	/game/script/publish                                                                                                                                                                                                                                           	Post      	发布脚本                	0	\N	86	2026-05-23 22:05:17+00
 7463953203185226752	/game/script/logs                                                                                                                                                                                                                                              	Get       	脚本日志                	0	\N	87	2026-05-23 22:05:17+00
 7463953203189421056	/game/script/delete                                                                                                                                                                                                                                            	Delete    	删除脚本                	0	\N	88	2026-05-23 22:05:17+00
-7467279059899028480	/wechat/wxpay/notify/{account_id}                                                                                                                                                                                                                              	Post      	支付回调通知              	0	\N	29	2026-06-02 02:21:03+00
-7467279059911611392	/wechat/wxpay/query_order                                                                                                                                                                                                                                      	Post      	查询订单状态              	0	\N	30	2026-06-02 02:21:03+00
-7467279059915805696	/wechat/wxpay/refunds                                                                                                                                                                                                                                          	Get       	获取退款列表              	0	\N	31	2026-06-02 02:21:03+00
-7467279059924194304	/wechat/wxpay/close_order                                                                                                                                                                                                                                      	Post      	关闭订单                	0	\N	32	2026-06-02 02:21:03+00
-7467279059928388608	/wechat/wxpay/create_order                                                                                                                                                                                                                                     	Post      	创建支付订单              	0	\N	33	2026-06-02 02:21:03+00
-7467279059932582912	/wechat/wxpay/refund                                                                                                                                                                                                                                           	Post      	申请退款                	0	\N	34	2026-06-02 02:21:03+00
-7467279059940971520	/wechat/wxpay/orders                                                                                                                                                                                                                                           	Get       	获取支付订单列表            	0	\N	35	2026-06-02 02:21:03+00
-7467279059945165824	/wechat/wxmessages/conversation                                                                                                                                                                                                                                	Get       	获取会话消息列表            	0	\N	36	2026-06-02 02:21:03+00
-7467279059961943040	/wechat/wxmessages/reply                                                                                                                                                                                                                                       	Post      	手动回复消息              	0	\N	39	2026-06-02 02:21:03+00
-7467279059999691776	/wechat/wxmenus/sync_menu                                                                                                                                                                                                                                      	Post      	从微信同步菜单到本地          	0	\N	45	2026-06-02 02:21:03+00
-7467279060016468992	/wechat/wxmenus/delete_remote_menu                                                                                                                                                                                                                             	Post      	删除微信服务器上的自定义菜单      	0	\N	48	2026-06-02 02:21:03+00
-7467279060029051904	/wechat/official_account/callback                                                                                                                                                                                                                              	Post      	微信公众号消息回调           	0	\N	49	2026-06-02 02:21:03+00
-7467279060037440512	/wechat/official_account/verify                                                                                                                                                                                                                                	Get       	微信公众号验证             	0	\N	50	2026-06-02 02:21:03+00
-7467279060041634816	/wechat/wxtemplates/send                                                                                                                                                                                                                                       	Post      	发送模板消息              	0	\N	51	2026-06-02 02:21:03+00
-7467279060045829120	/wechat/wxtemplates/del                                                                                                                                                                                                                                        	Delete    	删除微信模板              	0	\N	52	2026-06-02 02:21:03+00
-7467279060050023424	/wechat/wxtemplates/list                                                                                                                                                                                                                                       	Get       	获取微信模板列表            	0	\N	53	2026-06-02 02:21:03+00
-7467279060058412032	/wechat/wxtemplates/sync                                                                                                                                                                                                                                       	Post      	从微信服务器同步模板          	0	\N	54	2026-06-02 02:21:03+00
-7467279060062606336	/wechat/wxtemplates/add                                                                                                                                                                                                                                        	Post      	添加微信模板              	0	\N	55	2026-06-02 02:21:03+00
-7467279060066800640	/wechat/wxtemplates/logs                                                                                                                                                                                                                                       	Get       	获取模板发送日志            	0	\N	56	2026-06-02 02:21:03+00
-7467279060075189248	/wechat/wxtemplates/edit                                                                                                                                                                                                                                       	Put       	编辑微信模板              	0	\N	57	2026-06-02 02:21:03+00
 7467279060100355072	/sys/mailer/config                                                                                                                                                                                                                                             	Get       	获取邮件配置              	0	\N	62	2026-06-02 02:21:03+00
 7467279060104549376	/sys/mailer/send                                                                                                                                                                                                                                               	Post      	发送邮件                	0	\N	63	2026-06-02 02:21:03+00
 7467279060112937984	/sys/mailer/log_list                                                                                                                                                                                                                                           	Get       	获取邮件日志列表            	0	\N	64	2026-06-02 02:21:03+00
 7467279060117132288	/sys/mailer/send_template                                                                                                                                                                                                                                      	Post      	发送模板邮件              	0	\N	65	2026-06-02 02:21:03+00
-7467293259341927424	/wechat/wxmessages/stream                                                                                                                                                                                                                                      	Get       	SSE消息推送             	0	\N	5	2026-06-02 03:17:29+00
-7467489282072941568	/wechat/wxmaterials/sync_materials                                                                                                                                                                                                                             	Post      	从微信同步素材到本地          	0	\N	136	2026-06-02 16:16:24+00
-7467489282081330176	/wechat/wxmaterials/upload_news                                                                                                                                                                                                                                	Post      	上传永久图文素材到微信         	0	\N	137	2026-06-02 16:16:24+00
-7467489282085524480	/wechat/wxmaterials/list                                                                                                                                                                                                                                       	Get       	获取微信素材列表            	0	\N	138	2026-06-02 16:16:24+00
-7467489282089718784	/wechat/wxmaterials/edit                                                                                                                                                                                                                                       	Put       	编辑微信素材              	0	\N	139	2026-06-02 16:16:24+00
-7467489282093913088	/wechat/wxmaterials/del                                                                                                                                                                                                                                        	Delete    	删除微信素材              	0	\N	140	2026-06-02 16:16:24+00
-7467489282098107392	/wechat/wxmaterials/upload_temp_media                                                                                                                                                                                                                          	Post      	上传临时素材到微信           	0	\N	141	2026-06-02 16:16:24+00
-7467489282102301696	/wechat/wxmaterials/upload_permanent_media                                                                                                                                                                                                                     	Post      	上传永久素材到微信           	0	\N	142	2026-06-02 16:16:24+00
-7467489282106496000	/wechat/wxmaterials/material_count                                                                                                                                                                                                                             	Post      	获取微信素材计数            	0	\N	143	2026-06-02 16:16:24+00
-7467489282110690304	/wechat/wxmaterials/delete_remote_media                                                                                                                                                                                                                        	Post      	删除微信服务器上的永久素材       	0	\N	144	2026-06-02 16:16:24+00
-7467489282114884608	/wechat/wxmaterials/upload_file                                                                                                                                                                                                                                	Post      	上传文件到服务器本地          	0	\N	145	2026-06-02 16:16:24+00
-7467489282119078912	/wechat/wxmaterials/add                                                                                                                                                                                                                                        	Post      	添加微信素材              	0	\N	146	2026-06-02 16:16:24+00
 7467596925076673536	/sys/mailer/template/edit                                                                                                                                                                                                                                      	Put       	编辑邮件模板              	0	\N	91	2026-06-02 23:24:08+00
 7467596925085062144	/sys/mailer/template/del/{id}                                                                                                                                                                                                                                  	Delete    	删除邮件模板              	0	\N	92	2026-06-02 23:24:08+00
 7467596925089256448	/sys/mailer/template/list                                                                                                                                                                                                                                      	Get       	获取邮件模板列表            	0	\N	93	2026-06-02 23:24:08+00
@@ -1171,12 +851,10 @@ COPY qiluoopen.sys_dict_data (dict_code, dict_sort, dict_label, dict_value, dict
 30	0	密码认证	password	11	2024-07-03 01:17:33+00	\N	密码认证
 31	0	短信认证	sms	11	2024-07-03 01:17:33+00	\N	短信认证
 32	0	邮件认证	email	11	2024-07-03 01:17:33+00	\N	邮件认证
-33	0	小程序认证	xcx	11	2024-07-03 01:17:33+00	\N	小程序认证
 34	0	三方登录认证	social	11	2024-07-03 01:17:33+00	\N	三方登录认证
 35	0	PC	pc	12	2024-07-03 01:17:33+00	\N	PC
 36	0	安卓	android	12	2024-07-03 01:17:33+00	\N	安卓
 37	0	iOS	ios	12	2024-07-03 01:17:33+00	\N	iOS
-38	0	小程序	xcx	12	2024-07-03 01:17:33+00	\N	小程序
 7229170738212769792	1	请求网址	geturl	7229170480917385217	\N	\N	GET请求网址
 7229171315483217920	3	发送邮件	sendemail	7229170480917385217	\N	\N	发送邮件
 7230797167031619584	1	默认	default	7230795611045498880	\N	\N	\N
@@ -1291,13 +969,6 @@ COPY qiluoopen.sys_menu (id, name, title, i18nkey, pid, "order", path, component
 7461092495128957952	\N	代码生成	\N	7461092148004164608	1	tools/CodeGen	views/Tool/CodeGen/CodeGen	\N		0	C	0	0	0	0	0	0	0	0	\N	\N	2026-05-16 00:37:51+00	2026-05-16 00:38:09+00	\N	\N
 7461476724811666432	\N	测试分类	\N	7402695499167208448	5	test/TestCategory	views/Test/TestCategory/TestCategory	\N		0	C	0	0	0	0	0	0	0	0	\N	vi-tdesign:certificate-1	2026-05-17 02:04:39+00	2026-05-17 02:05:07+00	\N	\N
 7462558764051108864	\N	测试文章	\N	7402695499167208448	10	test/TestArticle	views/Test/TestArticle/TestArticle	\N		0	C	0	0	0	0	0	0	0	0	\N	vi-tdesign:article	2026-05-20 01:44:17+00	2026-05-20 01:44:17+00	\N	\N
-7467279900517241856	\N	微信	\N	0	6	/wechat	#	\N		0	M	0	0	0	0	0	0	0	0	\N	vi-tdesign:logo-wechat-stroke	2026-06-02 02:24:24+00	2026-06-02 02:24:36+00	\N	\N
-7467280164657730560	\N	公众号	\N	7467279900517241856	1	wechat/wechataccounts	views/wechat/wechataccounts/wxaccounts	\N		0	C	0	0	0	0	0	0	0	0	\N	vi-tdesign:chat-message	2026-06-02 02:25:27+00	2026-06-02 02:26:15+00	\N	\N
-7467286094099158016	\N	微信用户	\N	7467279900517241856	5	wechat/wxusers	views/wechat/wxusers/wxusers	\N		0	C	0	0	0	0	0	0	0	0	\N	vi-tdesign:usergroup-add	2026-06-02 02:49:00+00	2026-06-05 01:57:36+00	\N	\N
-7467286364820509696	\N	微信消息	\N	7467279900517241856	7	wechat/wxmessages	views/wechat/wxmessages/wxmessages	\N		0	C	0	0	0	0	0	0	0	0	\N	vi-ant-design:message-outlined	2026-06-02 02:50:05+00	2026-06-02 02:50:27+00	\N	\N
-7467288062007874560	\N	微信菜单	\N	7467279900517241856	3	wechat/wxmenus	views/wechat/wxmenus/wxmenus	\N		0	C	0	0	0	0	0	0	0	0	\N	vi-ant-design:menu-outlined	2026-06-02 02:56:49+00	2026-06-05 01:57:51+00	\N	\N
-7467447239728600064	\N	自动回复	\N	7467279900517241856	4	wechat/wxautoreplies	views/wechat/wxautoreplies/wxautoreplies	\N		0	C	0	0	0	0	0	0	0	0	\N	vi-ant-design:message-twotone	2026-06-02 13:29:20+00	2026-06-05 01:57:44+00	\N	\N
-7467568513482134528	\N	素材管理	\N	7467279900517241856	15	wechat/wxmaterials	views/wechat/wxmaterials/wxmaterials	\N		0	C	0	0	0	0	0	0	0	0	\N	vi-tdesign:animation	2026-06-02 21:31:14+00	2026-06-02 21:31:30+00	\N	\N
 7467597219751695360	\N	邮件模板	\N	7224471859710005249	1	monitor/Email	views/Monitor/Email/Email	\N		0	C	0	0	0	0	0	0	0	0	\N	vi-ep:chat-line-round	2026-06-02 23:25:18+00	2026-06-02 23:26:12+00	\N	\N
 \.
 
@@ -1432,36 +1103,15 @@ COPY qiluoopen.sys_role_api (id, role_id, api_id, api, method, apiname, sort) FR
 7402715257023403008	7222985345490620417	7385368752226735104	/test/test_api/list                                                                                                                                                                                                                                            	Get       	获取列表                            	80
 7402715257073734656	7222985345490620417	7385368752235123712	/test/test_api/del                                                                                                                                                                                                                                             	Delete    	删除TestApi                       	81
 7402715257119872000	7222985345490620417	7401293722618336256	/test/test_api/db_read_write_test                                                                                                                                                                                                                              	Put       	db_read_write_test              	82
-7402715257174397952	7222985345490620417	7348333842530210816	/wechat/wxaccounts/del                                                                                                                                                                                                                                         	Delete    	删除WxAccounts                    	83
 7402715257212146688	7222985345490620417	7385368752239318016	/test/test_api/add                                                                                                                                                                                                                                             	Post      	添加TestApi                       	84
 7402715257262478336	7222985345490620417	7401293722630919168	/test/test_api/db_name_test                                                                                                                                                                                                                                    	Put       	db_name_test                    	85
-7402715257308615680	7222985345490620417	7348333842559570944	/wechat/wxaccounts/edit                                                                                                                                                                                                                                        	Put       	编辑WxAccounts                    	86
-7402715257354753024	7222985345490620417	7348333842567959552	/wechat/wxaccounts/list                                                                                                                                                                                                                                        	Get       	获取WxAccounts列表                  	87
 7402715257400890368	7222985345490620417	7385368752243512320	/test/test_api/edit                                                                                                                                                                                                                                            	Put       	编辑TestApi                       	88
-7402715257451222016	7222985345490620417	7348333842572153856	/wechat/wxaccounts/add                                                                                                                                                                                                                                         	Post      	添加WxAccounts                    	89
-7402715257497359360	7222985345490620417	7348333842584736768	/wechat/wxautoreplies/add                                                                                                                                                                                                                                      	Post      	添加WxAutoReplies                 	90
 7402715257547691008	7222985345490620417	7401293722647696384	/test/test_api/db_index_test                                                                                                                                                                                                                                   	Put       	db_index_test                   	91
-7402715257589634048	7222985345490620417	7348333842609902592	/wechat/wxautoreplies/del                                                                                                                                                                                                                                      	Delete    	删除WxAutoReplies                 	92
-7402715257644160000	7222985345490620417	7348333842635068416	/wechat/wxautoreplies/list                                                                                                                                                                                                                                     	Get       	获取WxAutoReplies列表               	93
 7402715257698685952	7222985345490620417	7401293722651890688	/test/test_api/db_auto_test                                                                                                                                                                                                                                    	Put       	db_auto_test                    	94
-7402715257749017600	7222985345490620417	7348333843008361472	/wechat/wxautoreplies/edit                                                                                                                                                                                                                                     	Put       	编辑WxAutoReplies                 	95
 7402715257790960640	7222985345490620417	7402694868939478016	/test/test_data_scope/del                                                                                                                                                                                                                                      	Delete    	Delete                          	96
 7402715257832903680	7222985345490620417	7402694868947866624	/test/test_data_scope/list                                                                                                                                                                                                                                     	Get       	list                            	97
-7402715257883235328	7222985345490620417	7348333843016750080	/wechat/wxmenus/list                                                                                                                                                                                                                                           	Get       	获取WxMenus列表                     	98
-7402715257929372672	7222985345490620417	7348333843071276032	/wechat/wxmenus/del                                                                                                                                                                                                                                            	Delete    	删除WxMenus                       	99
 7402715257975510016	7222985345490620417	7402694868947866625	/test/test_data_scope/add                                                                                                                                                                                                                                      	Post      	add                             	100
 7402715258034230272	7222985345490620417	7402694868952060928	/test/test_data_scope/edit                                                                                                                                                                                                                                     	Put       	edit                            	101
-7402715258088756224	7222985345490620417	7348333843075470336	/wechat/wxmenus/pull_menu                                                                                                                                                                                                                                      	Get       	创建自定义菜单                         	102
-7402715258134893568	7222985345490620417	7348333843092247552	/wechat/wxmenus/add                                                                                                                                                                                                                                            	Post      	添加WxMenus                       	103
-7402715258185225216	7222985345490620417	7348333843100636160	/wechat/wxmenus/edit                                                                                                                                                                                                                                           	Put       	编辑WxMenus                       	104
-7402715258231362560	7222985345490620417	7348333843104830464	/wechat/wxmessages/list                                                                                                                                                                                                                                        	Get       	获取WxMessages列表                  	105
-7402715258281694208	7222985345490620417	7348333843125801984	/wechat/wxmessages/edit                                                                                                                                                                                                                                        	Put       	编辑WxMessages                    	106
-7402715258332025856	7222985345490620417	7348333843138384896	/wechat/wxmessages/del                                                                                                                                                                                                                                         	Delete    	删除WxMessages                    	107
-7402715258403329024	7222985345490620417	7348333843150967808	/wechat/wxmessages/add                                                                                                                                                                                                                                         	Post      	添加WxMessages                    	108
-7402715258453660672	7222985345490620417	7348333843159356416	/wechat/wxusers/add                                                                                                                                                                                                                                            	Post      	添加WxUsers                       	109
-7402715258495603712	7222985345490620417	7348333843167745024	/wechat/wxusers/edit                                                                                                                                                                                                                                           	Put       	编辑WxUsers                       	110
-7402715258545935360	7222985345490620417	7348333843180327936	/wechat/wxusers/del                                                                                                                                                                                                                                            	Delete    	删除WxUsers                       	111
-7402715258587878400	7222985345490620417	7348333843184522240	/wechat/wxusers/list                                                                                                                                                                                                                                           	Get       	获取WxUsers列表                     	112
 7402715541250413568	4	7232752187397280768	/sys/job/add                                                                                                                                                                                                                                                   	Post      	添加定时任务                          	1
 7402715541346882560	4	7232752187535692800	/sys/job/validate_cron                                                                                                                                                                                                                                         	Post      	验证cron表达式                       	2
 7402715541397214208	4	7232752187606995968	/sys/job/list                                                                                                                                                                                                                                                  	Get       	获取定时任务列表                        	3
@@ -1544,36 +1194,15 @@ COPY qiluoopen.sys_role_api (id, role_id, api_id, api, method, apiname, sort) FR
 7402715545323082752	4	7385368752226735104	/test/test_api/list                                                                                                                                                                                                                                            	Get       	获取列表                            	80
 7402715545373414400	4	7385368752235123712	/test/test_api/del                                                                                                                                                                                                                                             	Delete    	删除TestApi                       	81
 7402715545444717568	4	7401293722618336256	/test/test_api/db_read_write_test                                                                                                                                                                                                                              	Put       	db_read_write_test              	82
-7402715545495049216	4	7348333842530210816	/wechat/wxaccounts/del                                                                                                                                                                                                                                         	Delete    	删除WxAccounts                    	83
 7402715545549575168	4	7385368752239318016	/test/test_api/add                                                                                                                                                                                                                                             	Post      	添加TestApi                       	84
 7402715545599906816	4	7401293722630919168	/test/test_api/db_name_test                                                                                                                                                                                                                                    	Put       	db_name_test                    	85
-7402715545650238464	4	7348333842559570944	/wechat/wxaccounts/edit                                                                                                                                                                                                                                        	Put       	编辑WxAccounts                    	86
-7402715545704764416	4	7348333842567959552	/wechat/wxaccounts/list                                                                                                                                                                                                                                        	Get       	获取WxAccounts列表                  	87
 7402715545755096064	4	7385368752243512320	/test/test_api/edit                                                                                                                                                                                                                                            	Put       	编辑TestApi                       	88
-7402715545801233408	4	7348333842572153856	/wechat/wxaccounts/add                                                                                                                                                                                                                                         	Post      	添加WxAccounts                    	89
-7402715545847370752	4	7348333842584736768	/wechat/wxautoreplies/add                                                                                                                                                                                                                                      	Post      	添加WxAutoReplies                 	90
 7402715545893508096	4	7401293722647696384	/test/test_api/db_index_test                                                                                                                                                                                                                                   	Put       	db_index_test                   	91
-7402715545939645440	4	7348333842609902592	/wechat/wxautoreplies/del                                                                                                                                                                                                                                      	Delete    	删除WxAutoReplies                 	92
-7402715545989977088	4	7348333842635068416	/wechat/wxautoreplies/list                                                                                                                                                                                                                                     	Get       	获取WxAutoReplies列表               	93
 7402715546031920128	4	7401293722651890688	/test/test_api/db_auto_test                                                                                                                                                                                                                                    	Put       	db_auto_test                    	94
-7402715546086446080	4	7348333843008361472	/wechat/wxautoreplies/edit                                                                                                                                                                                                                                     	Put       	编辑WxAutoReplies                 	95
 7402715546136777728	4	7402694868939478016	/test/test_data_scope/del                                                                                                                                                                                                                                      	Delete    	Delete                          	96
 7402715546182915072	4	7402694868947866624	/test/test_data_scope/list                                                                                                                                                                                                                                     	Get       	list                            	97
-7402715546233246720	4	7348333843016750080	/wechat/wxmenus/list                                                                                                                                                                                                                                           	Get       	获取WxMenus列表                     	98
-7402715546283578368	4	7348333843071276032	/wechat/wxmenus/del                                                                                                                                                                                                                                            	Delete    	删除WxMenus                       	99
 7402715546329715712	4	7402694868947866625	/test/test_data_scope/add                                                                                                                                                                                                                                      	Post      	add                             	100
 7402715546384241664	4	7402694868952060928	/test/test_data_scope/edit                                                                                                                                                                                                                                     	Put       	edit                            	101
-7402715546426184704	4	7348333843075470336	/wechat/wxmenus/pull_menu                                                                                                                                                                                                                                      	Get       	创建自定义菜单                         	102
-7402715546484904960	4	7348333843092247552	/wechat/wxmenus/add                                                                                                                                                                                                                                            	Post      	添加WxMenus                       	103
-7402715546535236608	4	7348333843100636160	/wechat/wxmenus/edit                                                                                                                                                                                                                                           	Put       	编辑WxMenus                       	104
-7402715546585568256	4	7348333843104830464	/wechat/wxmessages/list                                                                                                                                                                                                                                        	Get       	获取WxMessages列表                  	105
-7402715546635899904	4	7348333843125801984	/wechat/wxmessages/edit                                                                                                                                                                                                                                        	Put       	编辑WxMessages                    	106
-7402715546690425856	4	7348333843138384896	/wechat/wxmessages/del                                                                                                                                                                                                                                         	Delete    	删除WxMessages                    	107
-7402715546740757504	4	7348333843150967808	/wechat/wxmessages/add                                                                                                                                                                                                                                         	Post      	添加WxMessages                    	108
-7402715546791089152	4	7348333843159356416	/wechat/wxusers/add                                                                                                                                                                                                                                            	Post      	添加WxUsers                       	109
-7402715546841420800	4	7348333843167745024	/wechat/wxusers/edit                                                                                                                                                                                                                                           	Put       	编辑WxUsers                       	110
-7402715546900141056	4	7348333843180327936	/wechat/wxusers/del                                                                                                                                                                                                                                            	Delete    	删除WxUsers                       	111
-7402715546954667008	4	7348333843184522240	/wechat/wxusers/list                                                                                                                                                                                                                                           	Get       	获取WxUsers列表                     	112
 7402728415402300416	3	7232752187397280768	/sys/job/add                                                                                                                                                                                                                                                   	Post      	添加定时任务                          	1
 7402728415490380800	3	7232752187535692800	/sys/job/validate_cron                                                                                                                                                                                                                                         	Post      	验证cron表达式                       	2
 7402728415574266880	3	7232752187606995968	/sys/job/list                                                                                                                                                                                                                                                  	Get       	获取定时任务列表                        	3
@@ -1656,36 +1285,15 @@ COPY qiluoopen.sys_role_api (id, role_id, api_id, api, method, apiname, sort) FR
 7402728419584021504	3	7385368752226735104	/test/test_api/list                                                                                                                                                                                                                                            	Get       	获取列表                            	80
 7402728419638547456	3	7385368752235123712	/test/test_api/del                                                                                                                                                                                                                                             	Delete    	删除TestApi                       	81
 7402728419688879104	3	7401293722618336256	/test/test_api/db_read_write_test                                                                                                                                                                                                                              	Put       	db_read_write_test              	82
-7402728419751793664	3	7348333842530210816	/wechat/wxaccounts/del                                                                                                                                                                                                                                         	Delete    	删除WxAccounts                    	83
 7402728419818902528	3	7385368752239318016	/test/test_api/add                                                                                                                                                                                                                                             	Post      	添加TestApi                       	84
 7402728419873428480	3	7401293722630919168	/test/test_api/db_name_test                                                                                                                                                                                                                                    	Put       	db_name_test                    	85
-7402728419940537344	3	7348333842559570944	/wechat/wxaccounts/edit                                                                                                                                                                                                                                        	Put       	编辑WxAccounts                    	86
-7402728419999257600	3	7348333842567959552	/wechat/wxaccounts/list                                                                                                                                                                                                                                        	Get       	获取WxAccounts列表                  	87
 7402728420053783552	3	7385368752243512320	/test/test_api/edit                                                                                                                                                                                                                                            	Put       	编辑TestApi                       	88
-7402728420099920896	3	7348333842572153856	/wechat/wxaccounts/add                                                                                                                                                                                                                                         	Post      	添加WxAccounts                    	89
-7402728420150252544	3	7348333842584736768	/wechat/wxautoreplies/add                                                                                                                                                                                                                                      	Post      	添加WxAutoReplies                 	90
 7402728420192195584	3	7401293722647696384	/test/test_api/db_index_test                                                                                                                                                                                                                                   	Put       	db_index_test                   	91
-7402728420242527232	3	7348333842609902592	/wechat/wxautoreplies/del                                                                                                                                                                                                                                      	Delete    	删除WxAutoReplies                 	92
-7402728420292858880	3	7348333842635068416	/wechat/wxautoreplies/list                                                                                                                                                                                                                                     	Get       	获取WxAutoReplies列表               	93
 7402728420351579136	3	7401293722651890688	/test/test_api/db_auto_test                                                                                                                                                                                                                                    	Put       	db_auto_test                    	94
-7402728420406105088	3	7348333843008361472	/wechat/wxautoreplies/edit                                                                                                                                                                                                                                     	Put       	编辑WxAutoReplies                 	95
 7402728420460631040	3	7402694868939478016	/test/test_data_scope/del                                                                                                                                                                                                                                      	Delete    	Delete                          	96
 7402728420506768384	3	7402694868947866624	/test/test_data_scope/list                                                                                                                                                                                                                                     	Get       	list                            	97
-7402728420548711424	3	7348333843016750080	/wechat/wxmenus/list                                                                                                                                                                                                                                           	Get       	获取WxMenus列表                     	98
-7402728420624208896	3	7348333843071276032	/wechat/wxmenus/del                                                                                                                                                                                                                                            	Delete    	删除WxMenus                       	99
 7402728420682929152	3	7402694868947866625	/test/test_data_scope/add                                                                                                                                                                                                                                      	Post      	add                             	100
 7402728420733260800	3	7402694868952060928	/test/test_data_scope/edit                                                                                                                                                                                                                                     	Put       	edit                            	101
-7402728420796175360	3	7348333843075470336	/wechat/wxmenus/pull_menu                                                                                                                                                                                                                                      	Get       	创建自定义菜单                         	102
-7402728420854895616	3	7348333843092247552	/wechat/wxmenus/add                                                                                                                                                                                                                                            	Post      	添加WxMenus                       	103
-7402728420909421568	3	7348333843100636160	/wechat/wxmenus/edit                                                                                                                                                                                                                                           	Put       	编辑WxMenus                       	104
-7402728420959753216	3	7348333843104830464	/wechat/wxmessages/list                                                                                                                                                                                                                                        	Get       	获取WxMessages列表                  	105
-7402728421018473472	3	7348333843125801984	/wechat/wxmessages/edit                                                                                                                                                                                                                                        	Put       	编辑WxMessages                    	106
-7402728421072999424	3	7348333843138384896	/wechat/wxmessages/del                                                                                                                                                                                                                                         	Delete    	删除WxMessages                    	107
-7402728421127525376	3	7348333843150967808	/wechat/wxmessages/add                                                                                                                                                                                                                                         	Post      	添加WxMessages                    	108
-7402728421194634240	3	7348333843159356416	/wechat/wxusers/add                                                                                                                                                                                                                                            	Post      	添加WxUsers                       	109
-7402728421249160192	3	7348333843167745024	/wechat/wxusers/edit                                                                                                                                                                                                                                           	Put       	编辑WxUsers                       	110
-7402728421303686144	3	7348333843180327936	/wechat/wxusers/del                                                                                                                                                                                                                                            	Delete    	删除WxUsers                       	111
-7402728421358212096	3	7348333843184522240	/wechat/wxusers/list                                                                                                                                                                                                                                           	Get       	获取WxUsers列表                     	112
 7403405998959793152	1	7232752187397280768	/sys/job/add                                                                                                                                                                                                                                                   	Post      	添加定时任务                          	1
 7403405999001736192	1	7232752187535692800	/sys/job/validate_cron                                                                                                                                                                                                                                         	Post      	验证cron表达式                       	2
 7403405999039484928	1	7232752187606995968	/sys/job/list                                                                                                                                                                                                                                                  	Get       	获取定时任务列表                        	3
@@ -1768,36 +1376,15 @@ COPY qiluoopen.sys_role_api (id, role_id, api_id, api, method, apiname, sort) FR
 7403406001434432512	1	7385368752226735104	/test/test_api/list                                                                                                                                                                                                                                            	Get       	获取列表                            	80
 7403406001463792640	1	7385368752235123712	/test/test_api/del                                                                                                                                                                                                                                             	Delete    	删除TestApi                       	81
 7403406001493152768	1	7401293722618336256	/test/test_api/db_read_write_test                                                                                                                                                                                                                              	Put       	db_read_write_test              	82
-7403406001522512896	1	7348333842530210816	/wechat/wxaccounts/del                                                                                                                                                                                                                                         	Delete    	删除WxAccounts                    	83
 7403406001560261632	1	7385368752239318016	/test/test_api/add                                                                                                                                                                                                                                             	Post      	添加TestApi                       	84
 7403406001589621760	1	7401293722630919168	/test/test_api/db_name_test                                                                                                                                                                                                                                    	Put       	db_name_test                    	85
-7403406001623176192	1	7348333842559570944	/wechat/wxaccounts/edit                                                                                                                                                                                                                                        	Put       	编辑WxAccounts                    	86
-7403406001652536320	1	7348333842567959552	/wechat/wxaccounts/list                                                                                                                                                                                                                                        	Get       	获取WxAccounts列表                  	87
 7403406001681896448	1	7385368752243512320	/test/test_api/edit                                                                                                                                                                                                                                            	Put       	编辑TestApi                       	88
-7403406001711256576	1	7348333842572153856	/wechat/wxaccounts/add                                                                                                                                                                                                                                         	Post      	添加WxAccounts                    	89
-7403406001740616704	1	7348333842584736768	/wechat/wxautoreplies/add                                                                                                                                                                                                                                      	Post      	添加WxAutoReplies                 	90
 7403406001769976832	1	7401293722647696384	/test/test_api/db_index_test                                                                                                                                                                                                                                   	Put       	db_index_test                   	91
-7403406001795142656	1	7348333842609902592	/wechat/wxautoreplies/del                                                                                                                                                                                                                                      	Delete    	删除WxAutoReplies                 	92
-7403406001858057216	1	7348333842635068416	/wechat/wxautoreplies/list                                                                                                                                                                                                                                     	Get       	获取WxAutoReplies列表               	93
 7403406001887417344	1	7401293722651890688	/test/test_api/db_auto_test                                                                                                                                                                                                                                    	Put       	db_auto_test                    	94
-7403406001912583168	1	7348333843008361472	/wechat/wxautoreplies/edit                                                                                                                                                                                                                                     	Put       	编辑WxAutoReplies                 	95
 7403406001937748992	1	7402694868939478016	/test/test_data_scope/del                                                                                                                                                                                                                                      	Delete    	Delete                          	96
 7403406001971303424	1	7402694868947866624	/test/test_data_scope/list                                                                                                                                                                                                                                     	Get       	list                            	97
-7403406002004857856	1	7348333843016750080	/wechat/wxmenus/list                                                                                                                                                                                                                                           	Get       	获取WxMenus列表                     	98
-7403406002042606592	1	7348333843071276032	/wechat/wxmenus/del                                                                                                                                                                                                                                            	Delete    	删除WxMenus                       	99
 7403406002071966720	1	7402694868947866625	/test/test_data_scope/add                                                                                                                                                                                                                                      	Post      	add                             	100
 7403406002113909760	1	7402694868952060928	/test/test_data_scope/edit                                                                                                                                                                                                                                     	Put       	edit                            	101
-7403406002139075584	1	7348333843075470336	/wechat/wxmenus/pull_menu                                                                                                                                                                                                                                      	Get       	创建自定义菜单                         	102
-7403406002168435712	1	7348333843092247552	/wechat/wxmenus/add                                                                                                                                                                                                                                            	Post      	添加WxMenus                       	103
-7403406002197795840	1	7348333843100636160	/wechat/wxmenus/edit                                                                                                                                                                                                                                           	Put       	编辑WxMenus                       	104
-7403406002227155968	1	7348333843104830464	/wechat/wxmessages/list                                                                                                                                                                                                                                        	Get       	获取WxMessages列表                  	105
-7403406002252321792	1	7348333843125801984	/wechat/wxmessages/edit                                                                                                                                                                                                                                        	Put       	编辑WxMessages                    	106
-7403406002285876224	1	7348333843138384896	/wechat/wxmessages/del                                                                                                                                                                                                                                         	Delete    	删除WxMessages                    	107
-7403406002319430656	1	7348333843150967808	/wechat/wxmessages/add                                                                                                                                                                                                                                         	Post      	添加WxMessages                    	108
-7403406002348790784	1	7348333843159356416	/wechat/wxusers/add                                                                                                                                                                                                                                            	Post      	添加WxUsers                       	109
-7403406002378150912	1	7348333843167745024	/wechat/wxusers/edit                                                                                                                                                                                                                                           	Put       	编辑WxUsers                       	110
-7403406002411705344	1	7348333843180327936	/wechat/wxusers/del                                                                                                                                                                                                                                            	Delete    	删除WxUsers                       	111
-7403406002441065472	1	7348333843184522240	/wechat/wxusers/list                                                                                                                                                                                                                                           	Get       	获取WxUsers列表                     	112
 \.
 
 
@@ -1990,86 +1577,6 @@ COPY qiluoopen.test_data_scope (id, title, content, dept_id, owner_id, status, c
 7403506317010048000	fgdfsg 	sdfgsdfg123	103	7222295451336314881	0	2025-12-08 02:50:56+00	2025-12-08 02:56:49+00	\N
 7403508171047605248	955	456	100	1	0	2025-12-08 02:58:19+00	2025-12-08 02:58:19+00	\N
 7403508420336063488	测试6	测试6的数据	101	7402727913407026176	0	2025-12-08 02:59:18+00	2025-12-08 02:59:18+00	\N
-\.
-
-
---
--- Data for Name: wx_accounts; Type: TABLE DATA; Schema: qiluoopen; Owner: -
---
-
-COPY qiluoopen.wx_accounts (id, app_id, app_secret, account_name, account_type, original_id, wechat_id, status, message_mode, access_token, token_expires_at, server_url, token, encoding_aes_key, created_at, updated_at) FROM stdin;
-\.
-
-
---
--- Data for Name: wx_auto_replies; Type: TABLE DATA; Schema: qiluoopen; Owner: -
---
-
-COPY qiluoopen.wx_auto_replies (id, account_id, reply_type, keyword, match_type, message_type, content, media_id, title, description, pic_url, url, music_url, hq_music_url, thumb_media_id, status, priority, created_at, updated_at) FROM stdin;
-\.
-
-
---
--- Data for Name: wx_materials; Type: TABLE DATA; Schema: qiluoopen; Owner: -
---
-
-COPY qiluoopen.wx_materials (id, account_id, media_type, media_id, name, url, local_path, file_size, content_type, width, height, duration, description, title, introduction, thumb_media_id, thumb_url, content_source_url, digest, author, content, news_items, is_permanent, sync_status, synced_at, created_at, updated_at) FROM stdin;
-\.
-
-
---
--- Data for Name: wx_menus; Type: TABLE DATA; Schema: qiluoopen; Owner: -
---
-
-COPY qiluoopen.wx_menus (id, account_id, parent_id, menu_name, menu_type, menu_key, url, media_id, appid, pagepath, article_id, sort_order, status, created_at, updated_at) FROM stdin;
-\.
-
-
---
--- Data for Name: wx_messages; Type: TABLE DATA; Schema: qiluoopen; Owner: -
---
-
-COPY qiluoopen.wx_messages (id, account_id, openid, msg_id, msg_type, direction, content, media_id, pic_url, voice_format, recognition, thumb_media_id, msg_title, msg_description, link_url, event_type, event_key, reply_msg_id, is_auto_reply, created_at) FROM stdin;
-\.
-
-
---
--- Data for Name: wx_pay_orders; Type: TABLE DATA; Schema: qiluoopen; Owner: -
---
-
-COPY qiluoopen.wx_pay_orders (id, account_id, out_trade_no, transaction_id, openid, body, total_fee, fee_type, trade_type, spbill_create_ip, notify_url, prepay_id, code_url, mch_id, trade_state, trade_state_desc, attach, time_expire, created_at, updated_at) FROM stdin;
-\.
-
-
---
--- Data for Name: wx_pay_refunds; Type: TABLE DATA; Schema: qiluoopen; Owner: -
---
-
-COPY qiluoopen.wx_pay_refunds (id, account_id, out_trade_no, out_refund_no, transaction_id, refund_id, total_fee, refund_fee, refund_reason, created_at, updated_at) FROM stdin;
-\.
-
-
---
--- Data for Name: wx_template_logs; Type: TABLE DATA; Schema: qiluoopen; Owner: -
---
-
-COPY qiluoopen.wx_template_logs (id, account_id, template_id, openid, content, miniprogram_appid, miniprogram_pagepath, msg_id, errcode, errmsg, status, created_at) FROM stdin;
-\.
-
-
---
--- Data for Name: wx_templates; Type: TABLE DATA; Schema: qiluoopen; Owner: -
---
-
-COPY qiluoopen.wx_templates (id, account_id, template_id, title, industry, content, example, template_type, status, created_at, updated_at) FROM stdin;
-\.
-
-
---
--- Data for Name: wx_users; Type: TABLE DATA; Schema: qiluoopen; Owner: -
---
-
-COPY qiluoopen.wx_users (id, account_id, openid, unionid, nickname, sex, city, country, province, language, headimgurl, subscribe_time, unsubscribe_time, subscribe_status, remark, subscribe_scene, qr_scene, qr_scene_str, last_interact_time, message_count, created_at, updated_at) FROM stdin;
 \.
 
 
@@ -2305,86 +1812,6 @@ ALTER TABLE ONLY qiluoopen.test_data_scope
 
 
 --
--- Name: wx_accounts idx_17079_primary; Type: CONSTRAINT; Schema: qiluoopen; Owner: -
---
-
-ALTER TABLE ONLY qiluoopen.wx_accounts
-    ADD CONSTRAINT idx_17079_primary PRIMARY KEY (id);
-
-
---
--- Name: wx_auto_replies idx_17086_primary; Type: CONSTRAINT; Schema: qiluoopen; Owner: -
---
-
-ALTER TABLE ONLY qiluoopen.wx_auto_replies
-    ADD CONSTRAINT idx_17086_primary PRIMARY KEY (id);
-
-
---
--- Name: wx_materials idx_17093_primary; Type: CONSTRAINT; Schema: qiluoopen; Owner: -
---
-
-ALTER TABLE ONLY qiluoopen.wx_materials
-    ADD CONSTRAINT idx_17093_primary PRIMARY KEY (id);
-
-
---
--- Name: wx_menus idx_17102_primary; Type: CONSTRAINT; Schema: qiluoopen; Owner: -
---
-
-ALTER TABLE ONLY qiluoopen.wx_menus
-    ADD CONSTRAINT idx_17102_primary PRIMARY KEY (id);
-
-
---
--- Name: wx_messages idx_17109_primary; Type: CONSTRAINT; Schema: qiluoopen; Owner: -
---
-
-ALTER TABLE ONLY qiluoopen.wx_messages
-    ADD CONSTRAINT idx_17109_primary PRIMARY KEY (id);
-
-
---
--- Name: wx_pay_orders idx_17115_primary; Type: CONSTRAINT; Schema: qiluoopen; Owner: -
---
-
-ALTER TABLE ONLY qiluoopen.wx_pay_orders
-    ADD CONSTRAINT idx_17115_primary PRIMARY KEY (id);
-
-
---
--- Name: wx_pay_refunds idx_17122_primary; Type: CONSTRAINT; Schema: qiluoopen; Owner: -
---
-
-ALTER TABLE ONLY qiluoopen.wx_pay_refunds
-    ADD CONSTRAINT idx_17122_primary PRIMARY KEY (id);
-
-
---
--- Name: wx_templates idx_17129_primary; Type: CONSTRAINT; Schema: qiluoopen; Owner: -
---
-
-ALTER TABLE ONLY qiluoopen.wx_templates
-    ADD CONSTRAINT idx_17129_primary PRIMARY KEY (id);
-
-
---
--- Name: wx_template_logs idx_17136_primary; Type: CONSTRAINT; Schema: qiluoopen; Owner: -
---
-
-ALTER TABLE ONLY qiluoopen.wx_template_logs
-    ADD CONSTRAINT idx_17136_primary PRIMARY KEY (id);
-
-
---
--- Name: wx_users idx_17142_primary; Type: CONSTRAINT; Schema: qiluoopen; Owner: -
---
-
-ALTER TABLE ONLY qiluoopen.wx_users
-    ADD CONSTRAINT idx_17142_primary PRIMARY KEY (id);
-
-
---
 -- Name: idx_16881_api; Type: INDEX; Schema: qiluoopen; Owner: -
 --
 
@@ -2511,76 +1938,6 @@ CREATE INDEX idx_17073_idx_test_data_scope_owner_id ON qiluoopen.test_data_scope
 
 
 --
--- Name: idx_17079_app_id; Type: INDEX; Schema: qiluoopen; Owner: -
---
-
-CREATE UNIQUE INDEX idx_17079_app_id ON qiluoopen.wx_accounts USING btree (app_id);
-
-
---
--- Name: idx_17086_account_id; Type: INDEX; Schema: qiluoopen; Owner: -
---
-
-CREATE INDEX idx_17086_account_id ON qiluoopen.wx_auto_replies USING btree (account_id);
-
-
---
--- Name: idx_17093_account_id; Type: INDEX; Schema: qiluoopen; Owner: -
---
-
-CREATE INDEX idx_17093_account_id ON qiluoopen.wx_materials USING btree (account_id);
-
-
---
--- Name: idx_17102_account_id; Type: INDEX; Schema: qiluoopen; Owner: -
---
-
-CREATE INDEX idx_17102_account_id ON qiluoopen.wx_menus USING btree (account_id);
-
-
---
--- Name: idx_17109_account_id; Type: INDEX; Schema: qiluoopen; Owner: -
---
-
-CREATE INDEX idx_17109_account_id ON qiluoopen.wx_messages USING btree (account_id);
-
-
---
--- Name: idx_17115_account_id; Type: INDEX; Schema: qiluoopen; Owner: -
---
-
-CREATE INDEX idx_17115_account_id ON qiluoopen.wx_pay_orders USING btree (account_id);
-
-
---
--- Name: idx_17122_account_id; Type: INDEX; Schema: qiluoopen; Owner: -
---
-
-CREATE INDEX idx_17122_account_id ON qiluoopen.wx_pay_refunds USING btree (account_id);
-
-
---
--- Name: idx_17129_account_id; Type: INDEX; Schema: qiluoopen; Owner: -
---
-
-CREATE INDEX idx_17129_account_id ON qiluoopen.wx_templates USING btree (account_id);
-
-
---
--- Name: idx_17136_account_id; Type: INDEX; Schema: qiluoopen; Owner: -
---
-
-CREATE INDEX idx_17136_account_id ON qiluoopen.wx_template_logs USING btree (account_id);
-
-
---
--- Name: idx_17142_account_id; Type: INDEX; Schema: qiluoopen; Owner: -
---
-
-CREATE INDEX idx_17142_account_id ON qiluoopen.wx_users USING btree (account_id);
-
-
---
 -- Name: test_api on_update_current_timestamp; Type: TRIGGER; Schema: qiluoopen; Owner: -
 --
 
@@ -2592,13 +1949,6 @@ CREATE TRIGGER on_update_current_timestamp BEFORE UPDATE ON qiluoopen.test_api F
 --
 
 CREATE TRIGGER on_update_current_timestamp BEFORE UPDATE ON qiluoopen.test_data_scope FOR EACH ROW EXECUTE FUNCTION qiluoopen.on_update_current_timestamp_test_data_scope();
-
-
---
--- Name: wx_materials on_update_current_timestamp; Type: TRIGGER; Schema: qiluoopen; Owner: -
---
-
-CREATE TRIGGER on_update_current_timestamp BEFORE UPDATE ON qiluoopen.wx_materials FOR EACH ROW EXECUTE FUNCTION qiluoopen.on_update_current_timestamp_wx_materials();
 
 
 --
@@ -2687,78 +2037,6 @@ ALTER TABLE ONLY qiluoopen.sys_user_role
 
 ALTER TABLE ONLY qiluoopen.sys_user_role
     ADD CONSTRAINT sys_user_role_ibfk_2 FOREIGN KEY (user_id) REFERENCES qiluoopen.sys_user(id) ON UPDATE RESTRICT ON DELETE RESTRICT;
-
-
---
--- Name: wx_auto_replies wx_auto_replies_ibfk_1; Type: FK CONSTRAINT; Schema: qiluoopen; Owner: -
---
-
-ALTER TABLE ONLY qiluoopen.wx_auto_replies
-    ADD CONSTRAINT wx_auto_replies_ibfk_1 FOREIGN KEY (account_id) REFERENCES qiluoopen.wx_accounts(id) ON UPDATE RESTRICT ON DELETE CASCADE;
-
-
---
--- Name: wx_materials wx_materials_ibfk_1; Type: FK CONSTRAINT; Schema: qiluoopen; Owner: -
---
-
-ALTER TABLE ONLY qiluoopen.wx_materials
-    ADD CONSTRAINT wx_materials_ibfk_1 FOREIGN KEY (account_id) REFERENCES qiluoopen.wx_accounts(id) ON UPDATE RESTRICT ON DELETE CASCADE;
-
-
---
--- Name: wx_menus wx_menus_ibfk_1; Type: FK CONSTRAINT; Schema: qiluoopen; Owner: -
---
-
-ALTER TABLE ONLY qiluoopen.wx_menus
-    ADD CONSTRAINT wx_menus_ibfk_1 FOREIGN KEY (account_id) REFERENCES qiluoopen.wx_accounts(id) ON UPDATE RESTRICT ON DELETE CASCADE;
-
-
---
--- Name: wx_messages wx_messages_ibfk_1; Type: FK CONSTRAINT; Schema: qiluoopen; Owner: -
---
-
-ALTER TABLE ONLY qiluoopen.wx_messages
-    ADD CONSTRAINT wx_messages_ibfk_1 FOREIGN KEY (account_id) REFERENCES qiluoopen.wx_accounts(id) ON UPDATE RESTRICT ON DELETE CASCADE;
-
-
---
--- Name: wx_pay_orders wx_pay_orders_ibfk_1; Type: FK CONSTRAINT; Schema: qiluoopen; Owner: -
---
-
-ALTER TABLE ONLY qiluoopen.wx_pay_orders
-    ADD CONSTRAINT wx_pay_orders_ibfk_1 FOREIGN KEY (account_id) REFERENCES qiluoopen.wx_accounts(id) ON UPDATE RESTRICT ON DELETE CASCADE;
-
-
---
--- Name: wx_pay_refunds wx_pay_refunds_ibfk_1; Type: FK CONSTRAINT; Schema: qiluoopen; Owner: -
---
-
-ALTER TABLE ONLY qiluoopen.wx_pay_refunds
-    ADD CONSTRAINT wx_pay_refunds_ibfk_1 FOREIGN KEY (account_id) REFERENCES qiluoopen.wx_accounts(id) ON UPDATE RESTRICT ON DELETE CASCADE;
-
-
---
--- Name: wx_template_logs wx_template_logs_ibfk_1; Type: FK CONSTRAINT; Schema: qiluoopen; Owner: -
---
-
-ALTER TABLE ONLY qiluoopen.wx_template_logs
-    ADD CONSTRAINT wx_template_logs_ibfk_1 FOREIGN KEY (account_id) REFERENCES qiluoopen.wx_accounts(id) ON UPDATE RESTRICT ON DELETE CASCADE;
-
-
---
--- Name: wx_templates wx_templates_ibfk_1; Type: FK CONSTRAINT; Schema: qiluoopen; Owner: -
---
-
-ALTER TABLE ONLY qiluoopen.wx_templates
-    ADD CONSTRAINT wx_templates_ibfk_1 FOREIGN KEY (account_id) REFERENCES qiluoopen.wx_accounts(id) ON UPDATE RESTRICT ON DELETE CASCADE;
-
-
---
--- Name: wx_users wx_users_ibfk_1; Type: FK CONSTRAINT; Schema: qiluoopen; Owner: -
---
-
-ALTER TABLE ONLY qiluoopen.wx_users
-    ADD CONSTRAINT wx_users_ibfk_1 FOREIGN KEY (account_id) REFERENCES qiluoopen.wx_accounts(id) ON UPDATE RESTRICT ON DELETE CASCADE;
 
 
 --

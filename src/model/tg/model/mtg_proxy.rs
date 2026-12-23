@@ -5,11 +5,20 @@ use chrono::Local;
 
 /// 固定使用这一条记录作为全局代理配置
 const PROXY_CONFIG_ID: i64 = 1;
+// Serialize only the brief read/compare/write sections. Never hold during a network check.
+static CONFIG_WRITES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+fn same_connection(saved: &TgProxyModel, check: &TgProxyTest) -> bool {
+    saved.host == check.host
+        && saved.port == check.port
+        && saved.username == check.username
+        && saved.password == check.password
+}
 
 impl TgProxyModel {
     /// 读取代理配置（不存在则返回默认空配置）
     pub async fn get() -> Result<TgProxyResp> {
-        let db = DB().await;
+        let db = DB_WRITE().await;
         let m = tg_proxy_config::Entity::find_by_id(PROXY_CONFIG_ID)
             .one(db)
             .await?;
@@ -48,7 +57,11 @@ impl TgProxyModel {
 
     /// 保存代理配置
     pub async fn save(arg: TgProxySave) -> Result<String> {
-        let db = DB().await;
+        let _guard = CONFIG_WRITES.lock().await;
+        Self::save_on(DB_WRITE().await, arg).await
+    }
+
+    async fn save_on(db: &DatabaseConnection, arg: TgProxySave) -> Result<String> {
         let now = Local::now().naive_local();
 
         let existing = tg_proxy_config::Entity::find_by_id(PROXY_CONFIG_ID)
@@ -57,7 +70,25 @@ impl TgProxyModel {
 
         match existing {
             Some(m) => {
+                let changed =
+                    m.host != arg.host || m.port != arg.port || m.username != arg.username;
+                if changed && !m.password.is_empty() && arg.password.is_none() {
+                    return Err(Error::bad_request(
+                        "更换代理地址、端口或用户名时，请重新输入密码或明确清除密码",
+                    ));
+                }
+                let reset_check = changed
+                    || arg
+                        .password
+                        .as_ref()
+                        .is_some_and(|value| value != &m.password);
                 let mut am: ActiveModel = m.into();
+                if reset_check {
+                    am.last_check_at = Set(None);
+                    am.last_check_ok = Set("0".into());
+                    am.last_latency = Set(0);
+                    am.last_error = Set(None);
+                }
                 am.enable = Set(arg.enable);
                 am.proxy_type = Set(arg.proxy_type);
                 am.host = Set(arg.host);
@@ -95,30 +126,57 @@ impl TgProxyModel {
         Ok("Success".to_string())
     }
 
-    /// 记录一次连通性测试结果
-    pub async fn record_check(ok: bool, latency_ms: i32, error: Option<String>) -> Result<String> {
-        let db = DB().await;
-        let now = Local::now().naive_local();
+    /// Only the saved-config endpoint can use stored authentication. Never
+    /// combine it with a user-provided draft address or return it in a DTO.
+    pub(crate) async fn saved_for_check() -> Result<TgProxyTest> {
+        Self::saved_for_check_on(DB_WRITE().await).await
+    }
 
-        if let Some(m) = tg_proxy_config::Entity::find_by_id(PROXY_CONFIG_ID)
+    async fn saved_for_check_on(db: &DatabaseConnection) -> Result<TgProxyTest> {
+        let model = tg_proxy_config::Entity::find_by_id(PROXY_CONFIG_ID)
             .one(db)
             .await?
-        {
-            let mut am: ActiveModel = m.into();
-            am.last_check_at = Set(Some(now));
-            am.last_check_ok = Set(if ok { "1" } else { "0" }.to_string());
-            am.last_latency = Set(latency_ms);
-            am.last_error = Set(error);
-            am.updated_at = Set(Some(now));
-            am.update(db).await?;
-            return Ok("Success".to_string());
-        }
-        Ok("Skipped".to_string())
+            .ok_or_else(|| Error::bad_request("尚未配置代理地址"))?;
+        Ok(TgProxyTest {
+            host: model.host,
+            port: model.port,
+            username: model.username,
+            password: model.password,
+        })
+    }
+
+    pub(crate) async fn record_check(
+        checked: &TgProxyTest,
+        latency_ms: i32,
+        error: Option<String>,
+    ) -> Result<()> {
+        let _guard = CONFIG_WRITES.lock().await;
+        Self::record_check_on(DB_WRITE().await, checked, latency_ms, error).await
+    }
+
+    async fn record_check_on(
+        db: &DatabaseConnection,
+        checked: &TgProxyTest,
+        latency_ms: i32,
+        error: Option<String>,
+    ) -> Result<()> {
+        let model = tg_proxy_config::Entity::find_by_id(PROXY_CONFIG_ID)
+            .one(db)
+            .await?
+            .filter(|model| same_connection(model, checked))
+            .ok_or_else(|| Error::conflict("检测期间代理配置已变更，已忽略本次结果，请重新检测"))?;
+        let mut am: ActiveModel = model.into();
+        am.last_check_at = Set(Some(Local::now().naive_local()));
+        am.last_check_ok = Set(if error.is_none() { "1" } else { "0" }.into());
+        am.last_latency = Set(latency_ms);
+        am.last_error = Set(error);
+        am.update(db).await?;
+        Ok(())
     }
 
     /// 取出当前生效的代理 URL（未启用或未配置则返回 None）
     pub async fn active_proxy_url() -> Result<Option<String>> {
-        let db = DB().await;
+        let db = DB_WRITE().await;
         let m = tg_proxy_config::Entity::find_by_id(PROXY_CONFIG_ID)
             .one(db)
             .await?;
@@ -136,5 +194,56 @@ impl TgProxyModel {
             format!("{username}:{password}@")
         };
         Ok(Some(format!("socks5://{credentials}{host}:{}", m.port)))
+    }
+}
+
+#[cfg(all(test, feature = "sqlite"))]
+mod sqlite_tests {
+    use super::*;
+    #[tokio::test]
+    async fn only_current_saved_proxy_can_receive_check_results() {
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        crate::model::tg::schema::ensure_schema_on(&db)
+            .await
+            .unwrap();
+        let mut draft = TgProxySave {
+            enable: "0".into(),
+            proxy_type: "socks5".into(),
+            host: "localhost".into(),
+            port: 1080,
+            username: "local".into(),
+            password: Some("fixture".into()),
+            remark: None,
+        };
+        TgProxyModel::save_on(&db, draft.clone()).await.unwrap();
+        let saved = TgProxyModel::saved_for_check_on(&db).await.unwrap();
+        assert_eq!(saved.password, "fixture");
+        TgProxyModel::record_check_on(&db, &saved, 12, None)
+            .await
+            .unwrap();
+        draft.password = None;
+        draft.remark = Some("change notes".into());
+        TgProxyModel::save_on(&db, draft.clone()).await.unwrap();
+        let row = tg_proxy_config::Entity::find_by_id(1_i64)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.last_latency, 12);
+        draft.port = 1081;
+        assert!(TgProxyModel::save_on(&db, draft.clone()).await.is_err());
+        draft.password = Some(String::new());
+        TgProxyModel::save_on(&db, draft).await.unwrap();
+        assert!(TgProxyModel::record_check_on(&db, &saved, 14, None)
+            .await
+            .is_err());
+        let row = tg_proxy_config::Entity::find_by_id(1_i64)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(row.last_check_at.is_none());
+        assert_eq!(row.last_latency, 0);
+        assert!(row.password.is_empty());
     }
 }

@@ -8,31 +8,40 @@ pub struct TgKeywordLibraryModel;
 
 impl TgKeywordLibraryModel {
     async fn ensure_table() -> Result<()> {
-        let db = DB_WRITE().await;
-        db.execute_unprepared(
+        Self::ensure_table_on(DB_WRITE().await).await
+    }
+
+    pub(crate) async fn ensure_table_on(db: &DatabaseConnection) -> Result<()> {
+        db.execute_unprepared(&crate::model::tg::schema::datetime_schema_sql(
+            db.get_database_backend(),
             "CREATE TABLE IF NOT EXISTS tg_download_keyword_library (\
                 id BIGINT NOT NULL PRIMARY KEY,\
                 name VARCHAR(80) NOT NULL,\
                 keywords TEXT NOT NULL,\
-                created_at TIMESTAMP,\
-                updated_at TIMESTAMP\
+                created_at TIMESTAMP NULL,\
+                updated_at TIMESTAMP NULL\
             )",
-        )
+        ))
         .await?;
+        crate::model::tg::schema::ensure_mysql_datetime_columns(db, "tg_download_keyword_library")
+            .await?;
         Ok(())
     }
 
-    fn row_to_dto(row: &QueryResult) -> Result<TgKeywordLibrary> {
+    pub(crate) fn row_to_dto(row: &QueryResult) -> Result<TgKeywordLibrary> {
         let keywords_json: String = row.try_get("", "keywords")?;
+        let id = row.try_get("", "id")?;
         Ok(TgKeywordLibrary {
-            id: row.try_get("", "id")?,
+            id,
             name: row.try_get("", "name")?,
-            keywords: serde_json::from_str(&keywords_json).unwrap_or_default(),
+            keywords: decode_keywords(id, &keywords_json)?,
             created_at: row
-                .try_get::<Option<String>>("", "created_at")?
+                .try_get::<Option<DateTime>>("", "created_at")?
+                .map(|value| value.format("%Y-%m-%d %H:%M:%S").to_string())
                 .unwrap_or_default(),
             updated_at: row
-                .try_get::<Option<String>>("", "updated_at")?
+                .try_get::<Option<DateTime>>("", "updated_at")?
+                .map(|value| value.format("%Y-%m-%d %H:%M:%S").to_string())
                 .unwrap_or_default(),
         })
     }
@@ -66,7 +75,7 @@ impl TgKeywordLibraryModel {
             .await?
             .ok_or_else(|| Error::not_found("关键词词库不存在"))?;
         let json: String = row.try_get("", "keywords")?;
-        Ok(serde_json::from_str(&json).unwrap_or_default())
+        decode_keywords(id, &json)
     }
 
     pub async fn save(arg: TgKeywordLibrarySave) -> Result<TgKeywordLibrary> {
@@ -83,6 +92,9 @@ impl TgKeywordLibraryModel {
             .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty())
             .collect::<Vec<_>>();
+        if keywords.is_empty() {
+            return Err(Error::bad_request("词库至少需要一个有效关键词"));
+        }
         if keywords.iter().any(|value| value.chars().count() > 100) {
             return Err(Error::bad_request("单个词库关键词最多 100 个字符"));
         }
@@ -147,5 +159,28 @@ impl TgKeywordLibraryModel {
             return Err(Error::not_found("关键词词库不存在"));
         }
         Ok(())
+    }
+}
+
+fn decode_keywords(id: i64, json: &str) -> Result<Vec<String>> {
+    serde_json::from_str(json).map_err(|_| {
+        Error::Message(format!(
+            "词库 {id} 的关键词无法读取，请修复原始配置后再使用"
+        ))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn invalid_keyword_json_never_disables_filtering() {
+        for raw in ["", "[", "null", "{}", "[1]"] {
+            assert!(super::decode_keywords(1, raw).is_err());
+        }
+        assert_eq!(
+            super::decode_keywords(2, r#"["过滤词"]"#).unwrap(),
+            ["过滤词"]
+        );
+        assert!(super::decode_keywords(3, "[]").unwrap().is_empty());
     }
 }

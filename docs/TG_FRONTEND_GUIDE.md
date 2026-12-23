@@ -1,0 +1,57 @@
+# TGdown 前端维护指南
+
+日常使用见[本地启动和操作入口](../qiluo_vue/README.zh-CN.md)。本文说明如何定位源码、排查请求问题和验证性能。维护既有页面时，以现有布局、文案、操作入口及表单行为为基准。
+
+## 启动和环境
+
+从仓库根目录进入前端目录，使用 [package.json](../qiluo_vue/package.json) 声明的 Node.js 和 pnpm 版本范围：
+
+```bash
+cd qiluo_vue
+pnpm install
+cp -n .env.example .env.base.local
+pnpm dev
+```
+
+- `pnpm dev` 以 `base` 模式启动 Vite，默认地址为 `http://127.0.0.1:4000/#/login`。端口被占用时以终端输出为准。已有本地配置时，`cp -n` 会跳过复制。
+- [Vite 配置](../qiluo_vue/vite.config.ts)将开发环境的 `/api` 和 `/static` 转发到 `127.0.0.1:5001`。代理目标与浏览器请求前缀 `VITE_API_BASE_PATH` 分别配置。生产环境需要单独配置静态资源和 API 转发。
+- `pnpm build:pro` 读取 `pro` 模式配置。构建前核对 `VITE_BASE_PATH`、`VITE_API_BASE_PATH` 和 `VITE_OUT_DIR`。所有 `VITE_*` 值都可能被浏览器读取，不能存放令牌、代理密码或 Telegram API Hash。
+
+## 从页面找到代码
+
+控制台登录和 Telegram 登录是两套流程。[管理端登录表单](../qiluo_vue/src/views/Login/components/LoginForm.vue)调用系统验证码和登录接口，登录后读取菜单与角色权限。[路由守卫](../qiluo_vue/src/permission.ts)负责刷新页面后重新注入动态路由，[路由映射](../qiluo_vue/src/utils/routerHelper.ts)负责匹配视图组件。菜单缺失时先检查角色授权和 `/sys/menu/all_router` 的返回值，再检查组件路径。
+
+| 使用入口 | 页面 | 相关请求 |
+| --- | --- | --- |
+| 账号设置 → 应用设置 | [AppConfig](../qiluo_vue/src/views/Tg/AppConfig/AppConfig.vue) | [应用配置](../qiluo_vue/src/api/tgappconfig/index.ts) |
+| 账号设置 → TG 账号 | [TgUser](../qiluo_vue/src/views/Tg/TgUser/TgUser.vue) | [账号](../qiluo_vue/src/api/tgaccount/index.ts)、[登录与群组](../qiluo_vue/src/api/tglogin/index.ts) |
+| 账号设置 → 机器人 | [TgBot](../qiluo_vue/src/views/Tg/TgBot/TgBot.vue) | [Bot 会话](../qiluo_vue/src/api/tgbotchat/index.ts) |
+| 账号设置 → 代理设置 | [Proxy](../qiluo_vue/src/views/Tg/Proxy/Proxy.vue) | [保存和测试](../qiluo_vue/src/api/tgproxy/index.ts) |
+| 媒体下载 → 创建任务、刷新任务 | [Download](../qiluo_vue/src/views/Tg/Download/Download.vue) | [任务与记录](../qiluo_vue/src/api/tgdownload/index.ts) |
+| 媒体下载 → 管理任务模板 | [DownloadTemplates](../qiluo_vue/src/views/Tg/DownloadTemplates/DownloadTemplates.vue) | [模板与关键词词库](../qiluo_vue/src/api/tgdownload/index.ts) |
+
+[账号设置](../qiluo_vue/src/views/Tg/AccountSettings/AccountSettings.vue)按当前分栏加载对应面板。切换分栏会更换组件，异步操作需处理组件卸载。下载和模板页沿用 `ContentWrap`、原有工具栏和 Element Plus 弹窗。排查显示问题时先核对当前页面的局部样式和组件属性，避免改动全局样式影响其他业务。
+
+## 请求、表格与弹窗
+
+[统一请求封装](../qiluo_vue/src/axios/index.ts)返回后端响应对象。分页列表通常读取 `res.data.list` 和 `res.data.total`，群组等接口直接读取 `res.data`。以每个 API 模块声明为准。[Axios 服务](../qiluo_vue/src/axios/service.ts)默认超时 10 秒，群组读取、代理测试和 Bot 会话同步等按接口单独设置。排查重复请求时同时比较路径和参数：TG 与 Bot 列表路径相同，`account_type` 不同，必须保留两次读取。
+
+- **通用表格**：[useTable](../qiluo_vue/src/hooks/web/useTable.ts)统一监听页码和每页条数。修改分页后再手动调用 `getList()` 可能引发重复读取。加载失败保留上一次列表和总数，错误记录在 `tableState.loadError`，后续成功才清除。只有最新请求能更新列表和结束加载。删除锁从确认阶段开始，删除最后一页的最后一条记录时回到有效页。
+- **动态列**：[Table](../qiluo_vue/src/components/Table/src/Table.vue)对合并配置使用浅层引用，并单独跟踪列变化。通过 `setProps`、`setColumn`、`addColumn` 和 `delColumn` 更新列时，检查嵌套列、显示状态和排序是否随之刷新。
+- **账号和配置**：连接测试使用当前草稿，编辑时不要用后端的掩码或是否已设置标志覆盖实际凭据。手机号与二维码登录是多步操作，切换账号、关闭弹窗或卸载后，应忽略旧挑战结果并停止相关轮询。
+- **模板**：编辑和复制使用独立数据，取消不能改写原列表中的数组和规则。更新模板字段时同步核对默认值、旧版规则映射、创建任务参数和服务端执行逻辑。模板列表加载失败通过现有通知提示，用“刷新”重新读取。
+
+## 下载页数据流
+
+1. 已登录时直接打开 `/#/tg-download/download?template_id=<模板ID>`。页面并发读取 TG 账号、Bot 账号、模板和任务。初始化成功后，创建弹窗复用这次读取的账号和模板，按模板配置预选数量和顺序。手动重新打开弹窗会刷新依赖列表。
+2. 来源和上传账号相同时，合并当前弹窗内未完成的群组请求。头像键包含账号、群组 ID 和会话类型。成功和失败都会移除对应的在途请求；新弹窗不会复用旧弹窗尚未完成的请求。只有当前选择有效时才写回结果。
+3. 任务列表只在浏览器标签可见、下载页处于激活状态时每 5 秒刷新。切到后台或进入 KeepAlive 缓存时停表；返回时立即检查，已有请求在途就跳过，卸载时移除定时器和监听。此处刷新的是页面状态，后端监听新媒体不受影响。“刷新任务”只更新任务列表，账号、模板和任务的错误各自清除。
+4. 原搜索框在本地匹配任务 ID、账号 ID 或名称、群组 ID、会话类型、状态及其中文名称、模板名和当前文件名。详情按消息 ID 索引回复目标、按相册 ID 查找数量。只读详情用 `shallowRef` 整批替换，避免逐条创建响应式对象。关闭详情后清空记录、筛选和关联索引，快速重开时旧响应不得覆盖新任务。
+
+## 首屏与构建
+
+[表单控件映射](../qiluo_vue/src/components/Form/src/helper/componentMap.ts)按需加载编辑器和图标选择器。[UnoCSS 配置](../qiluo_vue/uno.config.ts)复用图标集合的首次读取，并将三套后台离线图标放入 `catalog` 层。菜单和图标选择器显式导入该层。动态菜单图标来自后端，清理未使用资源时不能仅依据页面源码中出现的图标名判断。
+
+需要复测离线拆分时，使用 `VITE_USE_ONLINE_ICON=false` 和 `VITE_USE_CSS_SPLIT=true`。检查登录浅色与深色主题、语言图标，再检查登录后的动态菜单。在线图标模式和关闭 CSS 拆分时的资源请求会有所不同。
+
+运行 [验证步骤](TG_FRONTEND_UI_VALIDATION.md) 中的回归、编译、类型、规范和构建检查。首屏体积口径、模板直达请求明细见[性能对照](TG_FRONTEND_EXPERIENCE.md)。[历史审查记录](TG_FRONTEND_AUDIT.md)仅描述当时的代码和测试范围。

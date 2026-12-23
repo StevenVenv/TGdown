@@ -1,4 +1,18 @@
 # 祺洛 (QiLuo) - Rust 后台管理系统 & 快速开发平台
+
+## 本仓库的 TGdown 项目
+
+本仓库包含 TGdown：使用祺洛 Vue 管理界面骨架构建的 Telegram 账号、机器人、媒体下载和发布规则应用，也包含配套的 Rust 后端。根目录保留了上游祺洛平台背景介绍。了解当前 TGdown 前端请参考：
+
+- [1 核 1 GiB 部署与配置](docs/TG_LOWMEM.md)
+- [运行性能和代码审查报告](docs/TG_RUNTIME_AUDIT.md)
+- [Telegram 链路审计、故障恢复和回归测试](docs/TG_FULL_AUDIT.md)
+- [前端开发与本地启动](qiluo_vue/README.zh-CN.md)
+- [前端维护指南](docs/TG_FRONTEND_GUIDE.md)
+- [前端性能与请求对照](docs/TG_FRONTEND_EXPERIENCE.md)
+- [前端验证方法和结果](docs/TG_FRONTEND_UI_VALIDATION.md)
+- [TG 前端历史审查](docs/TG_FRONTEND_AUDIT.md)
+
 <a href="https://www.qiluo.vip/" target="_blank">
   <img src="https://www.qiluo.vip/logo.png" alt="QiLuo" width="150" style="height: auto;">
 </a>
@@ -22,7 +36,7 @@
 
 ## 📖 项目概述
 
-祺洛是一个基于 Rust 技术栈开发的企业级**后台管理系统**和**快速开发平台**，采用 Axum + Sea-ORM + Vue 3 现代化架构设计。平台提供完整的**后台管理面板**和 **CMS** 解决方案，集成 RBAC 权限控制、多租户、读写分离、定时任务、微信公众号管理和系统监控等核心功能，适用于构建安全、高性能的**企业级后台系统**和 **SaaS 平台**。
+祺洛是一个基于 Rust 技术栈开发的企业级**后台管理系统**和**快速开发平台**，采用 Axum + Sea-ORM + Vue 3 现代化架构设计。平台提供完整的**后台管理面板**和 **CMS** 解决方案，集成 RBAC 权限控制、多租户、读写分离、定时任务和系统监控等核心功能，适用于构建安全、高性能的**企业级后台系统**和 **SaaS 平台**。
 
 ## ✨ 核心特性
 
@@ -71,7 +85,7 @@
 在运行项目之前，请确保您的系统已安装以下软件：
 
 - **Rust** >= 1.70.0 ([安装指南](https://rustup.rs/))
-- **MySQL** >= 8.0 或 **SQLite** >= 3.35
+- **SQLite** >= 3.35（默认）或 **MySQL** >= 8.0
 - **Redis** >= 6.0 (可选，用于缓存)
 - **Node.js** >= 16.0.0 (前端开发)
 
@@ -141,16 +155,19 @@ cd qiluo_tauri
 ---
 ### 2. 配置数据库
 
-编辑 `config/` 目录下的配置文件，设置数据库连接信息：
+项目默认使用本地 SQLite。在 Debian 或 Ubuntu 上编译前安装 `pkg-config` 和 `libsqlite3-dev`。在项目根目录启动服务，确保运行用户可以写入 `data/` 目录。容器部署时请持久化 `/app/data`。
 
-```toml
-[database]
-url = "mysql://username:password@localhost:3306/qiluo"
-# 或使用 SQLite
-# url = "sqlite:data/qiluo.db"
+`config/development.yaml` 默认采用以下配置。
+
+```yaml
+databases:
+  - name: primary
+    uri: "sqlite://data/qiluo.db?mode=rwc"
+    bootstrap: true
+    max_connections: 4
 ```
 
-创建数据库，并导入 qiluo.sql 文件。
+首次启动会创建 `data/qiluo.db`，只有空库才会导入内置表结构和示例数据。新部署对外开放前请检查示例账号。原有 MySQL 数据需要单独迁移。迁移完成后建议使用 `mode=rw` 和 `bootstrap: false`，这样文件丢失时服务会报错退出。数据库使用 WAL 模式，在线备份请使用 SQLite 的 `.backup` 命令。
 
 ### 3. 启动项目
 
@@ -213,7 +230,7 @@ qiluo/
 ├── 📁 src/                  # 源代码
 │   ├── 📁 api/              # API 控制器
 │   │   ├── 📁 sys_controll/ # 系统管理接口
-│   │   └── 📁 wechat/       # 微信接口
+│   │   └── 📁 tg/           # Telegram 接口
 │   ├── 📁 cache/            # 缓存管理
 │   ├── 📁 common/           # 公共模块
 │   ├── 📁 config/           # 配置模块
@@ -285,14 +302,6 @@ qiluo_vue/
 - ⏰ **定时任务** — 任务配置、执行监控
 - 🔌 **API 权限** — 接口级权限控制
 
-### 微信管理
-
-- 📱 **公众号管理** — 多账号配置管理
-- 📋 **菜单管理** — 自定义菜单创建发布
-- 💬 **消息管理** — 消息收发和历史记录
-- 👤 **用户管理** — 粉丝信息管理
-- 🤖 **自动回复** — 关键词智能回复
-
 ## 🔑 默认账户
 
 初次运行系统时，可使用以下默认管理员账户登录：
@@ -352,7 +361,7 @@ qiluo_vue/
 - 📝 完善文档
 - 🔧 提交代码补丁
 
-在提交贡献之前，请阅读我们的 [贡献指南](CONTRIBUTING.md)。
+在提交贡献之前，请阅读我们的 贡献指南。
 
 ## 💰 成为赞助商
 
@@ -361,7 +370,6 @@ qiluo_vue/
 <div align="center">
   <table>
     <tr>
-      <td align="center"><img src="https://www.qiluo.vip/assets/sponsor/wechat.jpg" width="200" alt="微信支付" /><br><strong>微信支付</strong></td>
       <td align="center"><img src="https://www.qiluo.vip/assets/sponsor/alipay.jpg" width="200" alt="支付宝" /><br><strong>支付宝</strong></td>
     </tr>
   </table>
@@ -403,7 +411,7 @@ qiluo_vue/
 ## 🙏 特别感谢
 
 本项目的发展离不开社区的支持 ❤️  
-- 感谢微信用户 **木头人** 贡献了完整的 Docker 配置文件；  
+- 感谢 **木头人** 贡献了完整的 Docker 配置文件；
 - 感谢 QQ 用户 **慎独** 捐赠 20 元以支持项目维护！
 - 同时衷心感谢每一位 **点过 Star、提交 Issue 或参与功能投票** 的朋友——正是你们的关注与参与，让这个项目持续前行！
 
@@ -415,4 +423,4 @@ qiluo_vue/
 
 <!-- GitHub 搜索引擎会索引 README 文本，以下关键词有助于用户发现本项目 -->
 
-`rust` `axum` `后台管理` `admin-dashboard` `admin-panel` `后台管理系统` `vue3` `sea-orm` `rbac` `权限管理` `cms` `内容管理系统` `jwt` `redis` `mysql` `sqlite` `tokio` `element-plus` `rust-lang` `admin-template` `saas` `多租户` `读写分离` `定时任务` `微信公众号` `dashboard` `web-framework` `orm` `async`
+`rust` `axum` `后台管理` `admin-dashboard` `admin-panel` `后台管理系统` `vue3` `sea-orm` `rbac` `权限管理` `cms` `内容管理系统` `jwt` `redis` `mysql` `sqlite` `tokio` `element-plus` `rust-lang` `admin-template` `saas` `多租户` `读写分离` `定时任务` `dashboard` `web-framework` `orm` `async`

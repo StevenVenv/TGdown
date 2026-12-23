@@ -27,15 +27,12 @@ impl TgBotChatModel {
         arg: PageParams,
         search: TgBotChatSearch,
     ) -> Result<ListData<TgBotChatChatRow>> {
-        let page_num = arg.page_num.unwrap_or(1);
-        let page_per_size = arg.page_size.unwrap_or(10);
+        let (page_num, page_per_size) = super::pagination(&arg)?;
+        let bot_id = search.bot_id.as_deref().map(parse_bot_id).transpose()?;
         let db = DB().await;
-
         let mut rmodel = tg_bot_chat::Entity::find();
-        if let Some(bot_id) = search.bot_id.as_deref() {
-            if let Ok(id) = bot_id.parse::<i64>() {
-                rmodel = rmodel.filter(tg_bot_chat::Column::BotId.eq(id));
-            }
+        if let Some(id) = bot_id {
+            rmodel = rmodel.filter(tg_bot_chat::Column::BotId.eq(id));
         }
         if let Some(t) = search.chat_type.as_deref() {
             if !t.is_empty() {
@@ -58,7 +55,7 @@ impl TgBotChatModel {
             .order_by_desc(tg_bot_chat::Column::IsAdmin)
             .order_by_desc(tg_bot_chat::Column::Id)
             .paginate(db, page_per_size);
-        let total_pages = paginator.num_pages().await?;
+        let total_pages = total.div_ceil(page_per_size);
         let list: Vec<TgBotChatChatRow> = paginator
             .fetch_page(page_num - 1)
             .await?
@@ -214,4 +211,26 @@ pub struct TgBotChatChatRow {
     pub admin_rights: String,
     pub member_count: i32,
     pub last_sync_at: Option<DateTime>,
+}
+
+fn parse_bot_id(value: &str) -> Result<i64> {
+    value
+        .trim()
+        .parse::<i64>()
+        .ok()
+        .filter(|id| *id > 0)
+        .ok_or_else(|| Error::bad_request("机器人编号无效"))
+}
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn invalid_bot_filter_is_not_treated_as_all_bots() {
+        assert_eq!(
+            super::parse_bot_id("7539461212472251392").unwrap(),
+            7539461212472251392
+        );
+        for id in ["", "0", "-1", "abc", "10000000000000000000"] {
+            assert!(super::parse_bot_id(id).is_err());
+        }
+    }
 }

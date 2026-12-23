@@ -13,61 +13,66 @@ impl TgDownloadTemplateModel {
     /// The existing TG tables are managed outside the legacy migration runner.
     /// Keep this small additive table idempotent and compatible with configured DB backends.
     async fn ensure_table() -> Result<()> {
-        let db = DB().await;
-        db.execute_unprepared(
-            "CREATE TABLE IF NOT EXISTS tg_download_template (\
-                id BIGINT NOT NULL PRIMARY KEY, \
-                name VARCHAR(80) NOT NULL, \
-                remark VARCHAR(255), \
-                initial_limit INTEGER NOT NULL, \
-                download_order VARCHAR(4) NOT NULL, \
-                media_types TEXT NOT NULL, \
-                caption_keywords TEXT NOT NULL, \
-                rules_json TEXT NOT NULL DEFAULT '{}', \
-                created_at TIMESTAMP, \
-                updated_at TIMESTAMP\
-            )",
-        )
-        .await?;
-        Self::ensure_rules_column().await?;
+        Self::ensure_table_on(DB_WRITE().await).await
+    }
+
+    pub(crate) async fn ensure_table_on(db: &DatabaseConnection) -> Result<()> {
+        db.execute_unprepared(&template_schema_sql(db.get_database_backend()))
+            .await?;
+        Self::ensure_rules_column(db).await?;
+        crate::model::tg::schema::ensure_mysql_datetime_columns(db, "tg_download_template").await?;
         Ok(())
     }
 
-    async fn ensure_rules_column() -> Result<()> {
-        let db = DB().await;
-        let sql = match db.get_database_backend() {
-            sea_orm::DatabaseBackend::Sqlite => {
+    async fn ensure_rules_column(db: &DatabaseConnection) -> Result<()> {
+        let backend = db.get_database_backend();
+        let sql = match backend {
+            DbBackend::Sqlite => {
                 "SELECT 1 FROM pragma_table_info('tg_download_template') WHERE name = 'rules_json'"
             }
-            sea_orm::DatabaseBackend::MySql => "SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'tg_download_template' AND column_name = 'rules_json'",
-            sea_orm::DatabaseBackend::Postgres => "SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'tg_download_template' AND column_name = 'rules_json'",
+            DbBackend::MySql => "SELECT IS_NULLABLE AS is_nullable, DATA_TYPE AS data_type FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'tg_download_template' AND column_name = 'rules_json'",
+            DbBackend::Postgres => "SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'tg_download_template' AND column_name = 'rules_json'",
         };
-        let column_exists = db
-            .query_one(sea_orm::Statement::from_string(
-                db.get_database_backend(),
-                sql.to_string(),
-            ))
-            .await?
-            .is_some();
-        if !column_exists {
-            db.execute_unprepared(
-                "ALTER TABLE tg_download_template ADD COLUMN rules_json TEXT NOT NULL DEFAULT '{}'",
-            )
+        let column = db
+            .query_one(sea_orm::Statement::from_string(backend, sql.to_owned()))
             .await?;
+        if column.is_none() {
+            db.execute_unprepared(add_rules_column_sql(backend)).await?;
+        }
+        if backend == DbBackend::MySql {
+            // MySQL 5.7 rejects defaults on TEXT columns. Backfill existing
+            // rows before adding NOT NULL, including an interrupted upgrade.
+            let (nullable, kind) = match column {
+                Some(row) => (
+                    row.try_get::<String>("", "is_nullable")? != "NO",
+                    row.try_get::<String>("", "data_type")?,
+                ),
+                None => (true, "mediumtext".to_owned()),
+            };
+            if nullable {
+                db.execute_unprepared(
+                    "UPDATE tg_download_template SET rules_json = '{}' WHERE rules_json IS NULL",
+                )
+                .await?;
+            }
+            if nullable || matches!(kind.as_str(), "tinytext" | "text" | "varchar") {
+                let data_type = if kind == "longtext" {
+                    "LONGTEXT"
+                } else {
+                    "MEDIUMTEXT"
+                };
+                db.execute_unprepared(&format!(
+                    "ALTER TABLE tg_download_template MODIFY COLUMN rules_json {data_type} NOT NULL"
+                ))
+                .await?;
+            }
         }
         Ok(())
     }
 
-    fn to_dto(model: tg_download_template::Model) -> TgDownloadTemplate {
-        // `upload_mode` was added after the first template schema. Keep old
-        // templates that already publish through their historical Bot API
-        // route instead of silently switching them to the logged-in account.
-        let mut rules: TgTemplateRules =
-            serde_json::from_str(&model.rules_json).unwrap_or_default();
-        if !model.rules_json.contains("\"upload_mode\"") && rules.publish_mode != "none" {
-            rules.upload_mode = "bot".into();
-        }
-        TgDownloadTemplate {
+    fn to_dto(model: tg_download_template::Model) -> Result<TgDownloadTemplate> {
+        let rules = decode_rules(model.id, &model.rules_json)?;
+        Ok(TgDownloadTemplate {
             id: model.id,
             name: model.name,
             remark: model.remark,
@@ -84,33 +89,34 @@ impl TgDownloadTemplateModel {
                 .updated_at
                 .map(|value| value.to_string())
                 .unwrap_or_default(),
-        }
+        })
     }
 
     pub async fn list() -> Result<Vec<TgDownloadTemplate>> {
         Self::ensure_table().await?;
-        let db = DB().await;
-        Ok(tg_download_template::Entity::find()
+        let db = DB_WRITE().await;
+        tg_download_template::Entity::find()
             .order_by_desc(tg_download_template::Column::UpdatedAt)
             .all(db)
             .await?
             .into_iter()
             .map(Self::to_dto)
-            .collect())
+            .collect()
     }
 
     pub async fn get(id: i64) -> Result<Option<TgDownloadTemplate>> {
         Self::ensure_table().await?;
-        let db = DB().await;
-        Ok(tg_download_template::Entity::find_by_id(id)
+        let db = DB_WRITE().await;
+        tg_download_template::Entity::find_by_id(id)
             .one(db)
             .await?
-            .map(Self::to_dto))
+            .map(Self::to_dto)
+            .transpose()
     }
 
     pub async fn get_model(id: i64) -> Result<Option<tg_download_template::Model>> {
         Self::ensure_table().await?;
-        let db = DB().await;
+        let db = DB_WRITE().await;
         Ok(tg_download_template::Entity::find_by_id(id).one(db).await?)
     }
 
@@ -149,8 +155,11 @@ impl TgDownloadTemplateModel {
         let caption_keywords = join_values(arg.caption_keywords);
         let rules_json = serde_json::to_string(&arg.rules)
             .map_err(|error| Error::Message(format!("序列化模板规则失败: {error}")))?;
+        if rules_json.len() > 1024 * 1024 {
+            return Err(Error::bad_request("模板规则序列化后不能超过 1 MiB"));
+        }
         let now = Local::now().naive_local();
-        let db = DB().await;
+        let db = DB_WRITE().await;
         let model = if let Some(id) = arg.id {
             let existing = tg_download_template::Entity::find_by_id(id)
                 .one(db)
@@ -182,12 +191,12 @@ impl TgDownloadTemplateModel {
             .exec_with_returning(db)
             .await?
         };
-        Ok(Self::to_dto(model))
+        Self::to_dto(model)
     }
 
     pub async fn delete(id: i64) -> Result<()> {
         Self::ensure_table().await?;
-        let db = DB().await;
+        let db = DB_WRITE().await;
         let result = tg_download_template::Entity::delete_by_id(id)
             .exec(db)
             .await?;
@@ -196,6 +205,25 @@ impl TgDownloadTemplateModel {
         }
         Ok(())
     }
+}
+
+fn decode_rules(id: i64, json: &str) -> Result<TgTemplateRules> {
+    let invalid = || {
+        Error::Message(format!(
+            "模板 {id} 的规则无法读取，已保留原始配置，请修复后再使用"
+        ))
+    };
+    let value: serde_json::Value = serde_json::from_str(json).map_err(|_| invalid())?;
+    let legacy = !value
+        .as_object()
+        .ok_or_else(invalid)?
+        .contains_key("upload_mode");
+    let mut rules: TgTemplateRules = serde_json::from_value(value).map_err(|_| invalid())?;
+    // Older publishing templates used Bot API before upload_mode was added.
+    if legacy && !matches!(rules.publish_mode.as_str(), "none" | "forward") {
+        rules.upload_mode = "bot".into();
+    }
+    Ok(rules)
 }
 
 fn split_values(value: &str) -> Vec<String> {
@@ -214,4 +242,265 @@ fn join_values(values: Vec<String>) -> String {
         .filter(|value| !value.is_empty())
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+fn template_schema_sql(backend: DbBackend) -> String {
+    let rules_column = if backend == DbBackend::MySql {
+        "MEDIUMTEXT NOT NULL"
+    } else {
+        "TEXT NOT NULL DEFAULT '{}'"
+    };
+    let sql = format!(
+        "CREATE TABLE IF NOT EXISTS tg_download_template (\
+            id BIGINT NOT NULL PRIMARY KEY, \
+            name VARCHAR(80) NOT NULL, \
+            remark VARCHAR(255), \
+            initial_limit INTEGER NOT NULL, \
+            download_order VARCHAR(4) NOT NULL, \
+            media_types TEXT NOT NULL, \
+            caption_keywords TEXT NOT NULL, \
+            rules_json {rules_column}, \
+            created_at TIMESTAMP NULL, \
+            updated_at TIMESTAMP NULL\
+        )"
+    );
+    crate::model::tg::schema::datetime_schema_sql(backend, &sql)
+}
+
+fn add_rules_column_sql(backend: DbBackend) -> &'static str {
+    if backend == DbBackend::MySql {
+        "ALTER TABLE tg_download_template ADD COLUMN rules_json MEDIUMTEXT NULL"
+    } else {
+        "ALTER TABLE tg_download_template ADD COLUMN rules_json TEXT NOT NULL DEFAULT '{}'"
+    }
+}
+
+#[cfg(test)]
+mod schema_tests {
+    use super::{add_rules_column_sql, template_schema_sql};
+    use sea_orm::DbBackend;
+
+    #[test]
+    fn corrupt_rules_fail_and_legacy_upload_mode_is_preserved() {
+        use super::decode_rules;
+        for raw in ["[", "[]", "null", r#"{"exclude_keywords":"oops"}"#] {
+            assert!(decode_rules(77, raw).is_err());
+        }
+        assert_eq!(decode_rules(1, "{}").unwrap().publish_mode, "none");
+        assert_eq!(
+            decode_rules(
+                2,
+                r#"{"publish_mode":"album","exclude_keywords":["upload_mode"]}"#
+            )
+            .unwrap()
+            .upload_mode,
+            "bot"
+        );
+        assert_eq!(
+            decode_rules(3, r#"{"publish_mode":"forward"}"#)
+                .unwrap()
+                .upload_mode,
+            "account"
+        );
+    }
+
+    #[test]
+    fn mysql_text_columns_have_no_default() {
+        let sql = template_schema_sql(DbBackend::MySql);
+        assert!(sql.contains("rules_json MEDIUMTEXT NOT NULL,"));
+        assert!(!sql.contains("DEFAULT"));
+        assert_eq!(
+            add_rules_column_sql(DbBackend::MySql),
+            "ALTER TABLE tg_download_template ADD COLUMN rules_json MEDIUMTEXT NULL"
+        );
+    }
+
+    #[test]
+    fn sqlite_and_postgres_keep_rules_defaults() {
+        for backend in [DbBackend::Sqlite, DbBackend::Postgres] {
+            assert!(template_schema_sql(backend).contains("rules_json TEXT NOT NULL DEFAULT '{}'"));
+            assert!(add_rules_column_sql(backend).contains("NOT NULL DEFAULT '{}'"));
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a new disposable MySQL database in TGDOWN_TEST_DATABASE_URL"]
+    async fn mysql_schema_initialization_and_legacy_rules_upgrade() {
+        use super::TgDownloadTemplateModel;
+        use sea_orm::{ConnectOptions, ConnectionTrait, Database, EntityTrait, Statement};
+
+        let uri = std::env::var("TGDOWN_TEST_DATABASE_URL").expect("test database URL is required");
+        let mut options = ConnectOptions::new(uri);
+        options
+            .max_connections(1)
+            .min_connections(1)
+            .sqlx_logging(false);
+        let db = Database::connect(options).await.unwrap();
+        let name: String = db
+            .query_one(Statement::from_string(
+                DbBackend::MySql,
+                "SELECT DATABASE() AS name",
+            ))
+            .await
+            .unwrap()
+            .unwrap()
+            .try_get("", "name")
+            .unwrap();
+        assert!(
+            name.starts_with("tgdown_schema_test_"),
+            "a disposable test database is required"
+        );
+        let count: i64 = db
+            .query_one(Statement::from_string(DbBackend::MySql,
+                "SELECT CAST(COUNT(*) AS SIGNED) AS total FROM information_schema.tables WHERE table_schema = DATABASE()"))
+            .await.unwrap().unwrap().try_get("", "total").unwrap();
+        assert_eq!(count, 0, "the test database must be empty");
+        db.execute_unprepared("SET SESSION sql_mode = 'STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'")
+            .await.unwrap();
+        crate::model::tg::schema::ensure_schema_on(&db)
+            .await
+            .unwrap();
+        crate::model::tg::schema::ensure_schema_on(&db)
+            .await
+            .unwrap();
+        use crate::model::tg::entity::{tg_account, tg_app_config, tg_bot_chat, tg_proxy_config};
+        assert!(tg_account::Entity::find()
+            .all(&db)
+            .await
+            .unwrap()
+            .is_empty());
+        assert!(tg_app_config::Entity::find()
+            .all(&db)
+            .await
+            .unwrap()
+            .is_empty());
+        assert!(tg_bot_chat::Entity::find()
+            .all(&db)
+            .await
+            .unwrap()
+            .is_empty());
+        assert!(tg_proxy_config::Entity::find()
+            .all(&db)
+            .await
+            .unwrap()
+            .is_empty());
+
+        TgDownloadTemplateModel::ensure_table_on(&db).await.unwrap();
+        TgDownloadTemplateModel::ensure_table_on(&db).await.unwrap();
+        db.execute_unprepared("INSERT INTO tg_download_template (id,name,initial_limit,download_order,media_types,caption_keywords,rules_json) VALUES (1,'test',10,'desc','','','{}')")
+            .await.unwrap();
+        // Exercise non-null dates through the same entity decoder used by save().
+        db.execute_unprepared(
+            "ALTER TABLE tg_download_template MODIFY COLUMN created_at TIMESTAMP(6) NULL",
+        )
+        .await
+        .unwrap();
+        db.execute_unprepared("UPDATE tg_download_template SET created_at = '2026-01-02 03:04:05.123456' WHERE id = 1")
+            .await.unwrap();
+        TgDownloadTemplateModel::ensure_table_on(&db).await.unwrap();
+        let template = super::tg_download_template::Entity::find_by_id(1_i64)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            template
+                .created_at
+                .unwrap()
+                .format("%Y-%m-%d %H:%M:%S%.6f")
+                .to_string(),
+            "2026-01-02 03:04:05.123456"
+        );
+        db.execute_unprepared("ALTER TABLE tg_download_template DROP COLUMN rules_json")
+            .await
+            .unwrap();
+        TgDownloadTemplateModel::ensure_table_on(&db).await.unwrap();
+        let row = db
+            .query_one(Statement::from_string(
+                DbBackend::MySql,
+                "SELECT rules_json FROM tg_download_template WHERE id = 1",
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.try_get::<String>("", "rules_json").unwrap(), "{}");
+        // Simulate a migration interrupted after adding a nullable column.
+        db.execute_unprepared(
+            "ALTER TABLE tg_download_template MODIFY COLUMN rules_json TEXT NULL",
+        )
+        .await
+        .unwrap();
+        db.execute_unprepared("UPDATE tg_download_template SET rules_json = NULL WHERE id = 1")
+            .await
+            .unwrap();
+        TgDownloadTemplateModel::ensure_table_on(&db).await.unwrap();
+        db.execute_unprepared(
+            "UPDATE tg_download_template SET rules_json = '{\"version\":1}' WHERE id = 1",
+        )
+        .await
+        .unwrap();
+        TgDownloadTemplateModel::ensure_table_on(&db).await.unwrap();
+        let row = db
+            .query_one(Statement::from_string(
+                DbBackend::MySql,
+                "SELECT rules_json FROM tg_download_template WHERE id = 1",
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            row.try_get::<String>("", "rules_json").unwrap(),
+            r#"{"version":1}"#
+        );
+        let row = db.query_one(Statement::from_string(DbBackend::MySql,
+            "SELECT IS_NULLABLE AS nullable FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'tg_download_template' AND column_name = 'rules_json'"))
+            .await.unwrap().unwrap();
+        assert_eq!(row.try_get::<String>("", "nullable").unwrap(), "NO");
+        // Upgrade an existing NOT NULL TEXT column too, without losing the row.
+        db.execute_unprepared(
+            "ALTER TABLE tg_download_template MODIFY COLUMN rules_json TEXT NOT NULL",
+        )
+        .await
+        .unwrap();
+        TgDownloadTemplateModel::ensure_table_on(&db).await.unwrap();
+        let large = serde_json::json!({"caption_template":"图🌠".repeat(12000)}).to_string();
+        assert!(large.len() > 65535);
+        db.execute(Statement::from_sql_and_values(
+            DbBackend::MySql,
+            "UPDATE tg_download_template SET rules_json = ? WHERE id = 1",
+            [large.clone().into()],
+        ))
+        .await
+        .unwrap();
+        TgDownloadTemplateModel::ensure_table_on(&db).await.unwrap();
+        let saved = super::tg_download_template::Entity::find_by_id(1_i64)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(saved.rules_json, large);
+        use crate::model::tg::model::mtg_keyword_library::TgKeywordLibraryModel;
+        TgKeywordLibraryModel::ensure_table_on(&db).await.unwrap();
+        // Simulate the older TIMESTAMP schema and ensure list decoding works.
+        db.execute_unprepared("ALTER TABLE tg_download_keyword_library MODIFY COLUMN created_at TIMESTAMP NULL, MODIFY COLUMN updated_at TIMESTAMP NULL")
+            .await.unwrap();
+        db.execute_unprepared("INSERT INTO tg_download_keyword_library (id,name,keywords,created_at,updated_at) VALUES (1,'test','[\"keyword\"]','2026-01-02 03:04:05','2026-01-02 03:05:06'),(2,'null dates','[]',NULL,NULL)")
+            .await.unwrap();
+        TgKeywordLibraryModel::ensure_table_on(&db).await.unwrap();
+        let rows = db
+            .query_all(Statement::from_string(
+                DbBackend::MySql,
+                "SELECT * FROM tg_download_keyword_library ORDER BY id",
+            ))
+            .await
+            .unwrap();
+        let library = TgKeywordLibraryModel::row_to_dto(&rows[0]).unwrap();
+        assert_eq!(library.created_at, "2026-01-02 03:04:05");
+        assert_eq!(library.updated_at, "2026-01-02 03:05:06");
+        assert_eq!(library.keywords, vec!["keyword"]);
+        let library = TgKeywordLibraryModel::row_to_dto(&rows[1]).unwrap();
+        assert!(library.created_at.is_empty() && library.updated_at.is_empty());
+        crate::model::tg::download_persistence::verify_mysql_snapshots(&db).await;
+        db.close().await.unwrap();
+    }
 }

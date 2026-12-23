@@ -1,6 +1,7 @@
 pub mod codegen;
 pub mod error;
 pub mod result;
+pub(crate) mod response_text;
 pub mod ser;
 pub mod snowflakeid;
 pub mod tera;

@@ -1,0 +1,69 @@
+# 1 核 / 1 GiB，单实例，同机反向代理。启动前见 docs/TG_LOWMEM.md。
+# 通过服务环境传入完整的数据库 URI 和现有 JWT 密钥；没有内置凭据。
+server:
+  domainname: http://localhost:5001
+  binding: 127.0.0.1
+  port: 5001
+  host: http://localhost
+  static_dir: data/static
+  web_dir: data/web
+  upload_dir: data/upload
+  ssl: { enable: false, key: '', cert: '' }
+  middlewares:
+    catch_panic: { enable: true }
+    limit_payload: { enable: true, body_limit: 5mb }
+    compression: { enable: false }
+
+workers:
+  num_workers: 1
+  tg_max_concurrent_tasks: 1
+  tg_monitor_batch_size: 20
+  tg_max_backfill_items: 500
+  tg_image_memory_mib: 128
+  tg_ffmpeg_threads: 1
+  tg_ffmpeg_low_priority: true
+  tg_sequential_downloads: true
+
+databases:
+  - name: main
+    uri: {{ get_env(name="TGDOWN_DATABASE_URL") | json_encode() }}
+    min_connections: 1
+    max_connections: 4
+    connect_timeout: 3000
+    idle_timeout: 60000
+    enable_logging: false
+db_routing:
+  default: main
+  write: main
+  reads: []
+  read_strategy: round_robin
+
+cache:
+  cache_type: memory
+  namespace: qiluo
+  # 内存后端只检查该字段存在，不会限制缓存字节数。
+  pool_size: 1
+
+logger:
+  enable: true
+  pretty_backtrace: false
+  level: warn
+  format: compact
+  log_file_cache: true
+  log_dir: data/log
+  file_name: app_log
+
+# 此示例不发送邮件。需要邮件功能时，沿用已有 SMTP 配置。
+mailer:
+  stub: true
+
+auth:
+  jwt:
+    secret: {{ get_env(name="TGDOWN_JWT_SECRET") | json_encode() }}
+    expiration: 604800
+snowgenera:
+  machine_id: 1001
+  node_id: 1
+system:
+  captcha_enable: true
+  super_role: [1]

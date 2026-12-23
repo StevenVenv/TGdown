@@ -1,0 +1,209 @@
+"""Exercise TG download recovery with a SQLite server and a built Vue directory."""
+
+import argparse
+from contextlib import closing, contextmanager
+from hashlib import sha256
+from http.client import HTTPConnection
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import shutil
+import socket
+import sqlite3
+import subprocess
+from tempfile import TemporaryDirectory
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+TABLES = {
+    'tg_account', 'tg_app_config', 'tg_bot_chat', 'tg_proxy_config',
+    'tg_download_task_state', 'tg_download_template', 'tg_download_keyword_library',
+}
+MENUS = {'TgAccountSettings', 'TgDownload', 'TgDownloadMedia', 'TgDownloadTemplates'}
+
+
+def initialize(work, web):
+    (work / 'config').mkdir()
+    for name in ('static', 'upload', 'log'):
+        (work / 'data' / name).mkdir(parents=True)
+    shutil.copyfile(ROOT / 'config/regexes.yaml', work / 'config/regexes.yaml')
+    (work / 'data/web').symlink_to(web, target_is_directory=True)
+    schema = (ROOT / 'qiluo_sqlite.sql').read_text(encoding='utf-8')
+    # Load empty system tables only. Never import users or scheduled jobs.
+    db = work / 'data/smoke.db'
+    with closing(sqlite3.connect(db)) as conn:
+        for table in ('sys_menu', 'sys_role_menu', 'sys_job'):
+            ddl = re.search(rf'(?ms)^CREATE TABLE \x60{table}\x60 .*?^\);', schema)
+            if not ddl:
+                raise RuntimeError(f'Missing DDL for {table}')
+            conn.execute(ddl.group())
+    return db
+
+
+def fetch(port, path):
+    with closing(HTTPConnection('127.0.0.1', port, timeout=5)) as conn:
+        conn.request('GET', path)
+        response = conn.getresponse()
+        if response.status != 200:
+            raise RuntimeError(f'HTTP {response.status} for {path.split("?")[0]}')
+        return response.read()
+
+
+@contextmanager
+def server(binary, work, db):
+    config = (ROOT / 'config/lowmem.yaml').read_text(encoding='utf-8')
+    if not all(field in config for field in (
+        '  binding: 127.0.0.1\n', '  port: 5001\n', 'TGDOWN_DATABASE_URL', 'TGDOWN_JWT_SECRET',
+    )):
+        raise RuntimeError('Review the lowmem configuration before using this isolated test')
+    with socket.socket() as sock:
+        sock.bind(('127.0.0.1', 0))
+        port = sock.getsockname()[1]
+    config = config.replace(':5001', f':{port}').replace('  port: 5001\n', f'  port: {port}\n')
+    (work / 'config/smoke.yaml').write_text(config, encoding='utf-8')
+    env = dict(PATH=os.environ['PATH'], HOME=str(work), environment='smoke',
+               TGDOWN_DATABASE_URL=f'sqlite://{db}', TGDOWN_JWT_SECRET=secrets.token_hex(32),
+               TOKIO_WORKER_THREADS='1')
+    proc = subprocess.Popen([binary], cwd=work, env=env, stdout=subprocess.DEVNULL)
+    try:
+        deadline = time.monotonic() + 20
+        while proc.poll() is None:
+            try:
+                page = fetch(port, '/')
+                break
+            except ConnectionRefusedError:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError('Local server did not start')
+                time.sleep(0.1)
+        else:
+            raise RuntimeError(f'Server exited during startup with code {proc.returncode}')
+        assert page == (work / 'data/web/index.html').read_bytes()
+        captcha = json.loads(fetch(port, '/api/sys/auth/get_captcha?client_id=tg-smoke'))['data']
+        assert captcha['captcha_on_off'] is True and captcha['img'] and captcha['uuid']
+        yield port
+        assert proc.poll() is None, 'Server exited during the test'
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+                raise
+    assert proc.returncode == 0, 'Unexpected server shutdown'
+
+
+def check_schema(conn):
+    tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert TABLES <= tables, TABLES - tables
+    menus = conn.execute("SELECT name,id,pid FROM sys_menu WHERE name LIKE 'Tg%' ORDER BY name").fetchall()
+    ids = {name: menu_id for name, menu_id, _ in menus}
+    assert len(menus) == len(MENUS) and ids.keys() == MENUS, menus
+    assert all(pid == ids['TgDownload'] for name, _, pid in menus if name != 'TgDownload')
+    links = conn.execute('SELECT menu_id FROM sys_role_menu WHERE role_id=1 ORDER BY menu_id').fetchall()
+    assert links == sorted((menu_id,) for menu_id in ids.values())
+    return menus
+
+
+def frozen_task(task_id):
+    path = f'data/tg_downloads/2/-123/media/document-{task_id}/21-sample.bin'
+    task = dict(task_id=str(task_id), account_id='2', peer_id='-123', chat_type='group',
+                limit=1, order='asc', monitor=False, template_id=None, bot_id=None,
+                rules={'download_mode': 'history'}, media_types=[], caption_keywords=[],
+                target_count=1, downloaded_count=0, deduplicated_count=1, status='running',
+                created_at='2026-01-01T00:00:00Z')
+    record = dict(record_id=1, message_id=21, source_media={'document': str(task_id)},
+                  file_name='sample.bin', original_file_name='sample.bin', local_path=path,
+                  published_message_ids=[], media_type='file', caption='', size=4, grouped_id=None,
+                  date=task['created_at'], status='skipped', deduplicated=True, created_at=task['created_at'])
+    return dict(task=task, records=[record], last_scanned_message_id=15,
+                pending_scan_through=25, pause_requested=False)
+
+
+def snapshots(conn):
+    return {key: json.loads(value) for key, value in conn.execute(
+        'SELECT task_id,snapshot_json FROM tg_download_task_state')}
+
+
+def pending_long_name(work):
+    # Reuse a complete local file without a Telegram login. Include the message
+    # prefix in the length check and retain the full original name in the task.
+    snapshot = frozen_task(3)
+    task, record = snapshot['task'], snapshot['records'][0]
+    task['deduplicated_count'] = 0
+    task['rules'].update(filename_mode='template', filename_template='电影🎬-{original_filename}')
+    name = '影' * 84 + '.bin'
+    record.update(file_name=name, original_file_name=name, local_path=None,
+                  status='pending', deduplicated=False)
+    tag = sha256(f'21-{name}'.encode()).hexdigest()[:16]
+    source = work / 'data/tg_downloads/2/-123/media/document-3' / f'21-{"影" * 77}-{tag}.bin'
+    assert len(source.name.encode()) == 255
+    source.parent.mkdir(parents=True)
+    source.write_bytes(b'long')
+    return snapshot, source
+
+
+def run(binary, web, work):
+    db = initialize(work, web)
+    with closing(sqlite3.connect(db)) as conn:
+        with server(binary, work, db):
+            menus = check_schema(conn)
+            assert snapshots(conn) == {}
+        print('PASS 1  Empty SQLite startup, TG tables, menus, web index and captcha')
+        good, missing = frozen_task(1), frozen_task(2)
+        long_name, long_source = pending_long_name(work)
+        source = work / good['records'][0]['local_path']
+        source.parent.mkdir(parents=True)
+        source.write_bytes(b'test')
+        with conn:
+            conn.executemany('INSERT INTO tg_download_task_state(task_id,snapshot_json) VALUES (?,?)',
+                             [(1, json.dumps(good)), (2, json.dumps(missing)), (3, json.dumps(long_name))])
+        with server(binary, work, db):
+            assert menus == check_schema(conn)
+            deadline = time.monotonic() + 15
+            while True:
+                rows = snapshots(conn)
+                if all(rows[key]['task']['status'] in ('completed', 'error') for key in (1, 2, 3)):
+                    break
+                if time.monotonic() >= deadline:
+                    raise TimeoutError('Frozen tasks did not finish')
+                time.sleep(0.1)
+            assert rows[1]['task']['status'] == 'completed'
+            assert rows[1]['last_scanned_message_id'] == 25 and rows[1].get('pending_scan_through') is None
+            assert rows[2]['task']['status'] == 'error' and '原件缺失' in rows[2]['task']['error']
+            assert rows[2]['last_scanned_message_id'] == 15 and rows[2]['pending_scan_through'] == 25
+            assert rows[3]['task']['status'] == 'completed', rows[3]['task'].get('error')
+            assert rows[3]['last_scanned_message_id'] == 25 and rows[3].get('pending_scan_through') is None
+            saved = rows[3]['records'][0]
+            assert saved['original_file_name'] == long_name['records'][0]['original_file_name']
+            assert saved['deduplicated'] and work / saved['local_path'] == long_source
+            processed = work / saved['processed_path']
+            assert processed.parent == long_source.parent / 'processed/3/21'
+            assert processed.name.startswith('电影🎬-') and processed.suffix == '.bin'
+            assert len(processed.name.encode()) <= 255
+            assert processed.read_bytes() == long_source.read_bytes() == b'long'
+            for row in rows.values():
+                assert row['task']['deduplicated_count'] == 1 and len(row['records']) == 1
+            assert source.read_bytes() == b'test'
+        print('PASS 2  Complete and long-name files committed 15 -> 25, missing file stayed at 15')
+        with server(binary, work, db):
+            assert menus == check_schema(conn)
+            assert snapshots(conn) == rows
+        assert snapshots(conn) == rows and source.read_bytes() == b'test'
+        assert long_source.read_bytes() == processed.read_bytes() == b'long'
+        assert conn.execute('PRAGMA integrity_check').fetchone() == ('ok',)
+        print('PASS 3  Stable snapshots, file bytes, deduplication counts, menus and SQLite integrity')
+
+
+if __name__ == '__main__':
+    if not __debug__:
+        raise RuntimeError('Assertions must be enabled for this test')
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('binary', type=Path)
+    parser.add_argument('web', type=Path)
+    args = parser.parse_args()
+    with TemporaryDirectory(prefix='tgdown-restart-') as temp:
+        run(args.binary.resolve(strict=True), args.web.resolve(strict=True), Path(temp))

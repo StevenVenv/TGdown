@@ -5,7 +5,6 @@ use super::tg_login;
 use crate::common::error::{Error, Result};
 use crate::model::prelude::*;
 use crate::model::tg::model::mtg_account::TgAccountModel;
-use crate::service::prelude::*;
 use serde::Deserialize;
 use validator::Validate;
 
@@ -14,14 +13,49 @@ use validator::Validate;
 pub struct TgLoginParams {
     #[serde(with = "i64_to_string")]
     pub id: i64,
-    /// 登录方式：phone / qr / session / password
+    /// 登录方式：phone / qr / password
     #[validate(length(min = 1))]
     pub method: String,
     pub phone: Option<String>,
     pub code: Option<String>,
     pub password: Option<String>,
     pub qr_token: Option<String>,
-    pub session_data: Option<String>,
+}
+
+impl TgLoginParams {
+    fn validate_method(&self) -> Result<()> {
+        if matches!(self.method.as_str(), "phone" | "password" | "qr") {
+            Ok(())
+        } else {
+            Err(Error::bad_request("不支持的登录方式"))
+        }
+    }
+}
+
+#[cfg(test)]
+mod login_method_tests {
+    use super::TgLoginParams;
+
+    fn params(method: &str) -> TgLoginParams {
+        TgLoginParams {
+            id: 1,
+            method: method.to_string(),
+            phone: None,
+            code: None,
+            password: None,
+            qr_token: None,
+        }
+    }
+
+    #[test]
+    fn accepts_supported_login_methods_without_network_work() {
+        for method in ["phone", "password", "qr"] {
+            assert!(params(method).validate_method().is_ok());
+        }
+        for method in ["session", "unknown", ""] {
+            assert!(params(method).validate_method().is_err());
+        }
+    }
 }
 
 /// 登录结果
@@ -54,6 +88,7 @@ async fn login_impl_attempt(
 ) -> Result<TgLoginResult> {
     arg.validate()
         .map_err(|e| Error::Message(format!("参数校验失败: {e}")))?;
+    arg.validate_method()?;
 
     let cfg = TgAccountModel::get_login_config(arg.id).await?;
 
@@ -128,14 +163,7 @@ async fn login_impl_attempt(
                 sess.qr(arg.qr_token.as_deref(), cfg.api_id, &cfg.api_hash)
                     .await?
             }
-            // ---------- Session 文件导入 ----------
-            "session" => {
-                return Err(Error::Message(
-                    "外部 session 文件无法直接导入，请使用二维码或手机号登录".into(),
-                ));
-            }
-
-            _ => return Err(Error::Message("不支持的登录方式".into())),
+            _ => unreachable!("login method was validated before accessing Telegram"),
         }
     }
     match &sess.phase {
@@ -160,7 +188,7 @@ async fn login_impl_attempt(
             ..Default::default()
         }),
         Phase::Authorized { user_id, username } => {
-            TgAccountModel::mark_login_success(arg.id, &sess.session_path, username).await?;
+            TgAccountModel::mark_login_success(arg.id, &sess.session_path).await?;
             Ok(TgLoginResult {
                 step: "success".into(),
                 message: format!(
@@ -178,15 +206,6 @@ async fn login_impl_attempt(
         }
     }
 }
-/// 解码前端上传的 session 文件内容（base64 → 字节）
-pub fn decode_session_blob(data: &str) -> Result<Vec<u8>> {
-    use base64::Engine;
-    let cleaned: String = data.chars().filter(|c| !c.is_whitespace()).collect();
-    base64::engine::general_purpose::STANDARD
-        .decode(cleaned)
-        .map_err(|e| Error::Message(format!("session 文件不是有效的 base64 编码: {e}")))
-}
-
 /// 列出已加入的群组与频道
 pub async fn groups(VQuery(arg): VQuery<super::tg_groups::GroupQuery>) -> impl IntoResponse {
     let r = groups_impl(arg.id).await;

@@ -81,26 +81,9 @@ pub async fn get_or_create(
     api_id: i32,
     configured_session_path: &str,
 ) -> Result<AccountSession> {
-    let mut guard = SESSIONS.lock().await;
-    let map = guard.get_or_insert_with(HashMap::new);
-    let existing = map.get(&account_id).cloned();
-    if let Some(entry) = existing {
-        let expired = {
-            let session = entry.lock().await;
-            !matches!(session.phase, Phase::Authorized { .. })
-                && session.last_activity.elapsed() >= SESSION_TTL
-        };
-        if !expired {
-            return Ok(entry);
-        }
-        if map
-            .get(&account_id)
-            .is_some_and(|current| Arc::ptr_eq(current, &entry))
-        {
-            map.remove(&account_id);
-        }
+    if let Some(entry) = cached_session(account_id).await {
+        return Ok(entry);
     }
-    drop(guard);
     let session_path = if configured_session_path.trim().is_empty() {
         format!("./data/tg_sessions/{account_id}.session")
     } else {
@@ -123,15 +106,19 @@ pub async fn get_or_create(
         }
     }
 
-    // Recheck after the external proxy probe and serialize session/client construction so
-    // simultaneous login requests cannot open duplicate SQLite sessions.
-    let mut guard = SESSIONS.lock().await;
-    if let Some(existing) = guard
-        .as_ref()
-        .and_then(|sessions| sessions.get(&account_id))
-    {
-        return Ok(existing.clone());
+    // Recheck the cache after the external probe, then release the global map
+    // lock before waiting for an account session or doing any asynchronous I/O.
+    if let Some(entry) = cached_session(account_id).await {
+        return Ok(entry);
     }
+    // Per-account initialization lock serializes simultaneous first use without
+    // blocking lookups and operations for unrelated Telegram accounts.
+    let initialization_lock = session_initialization_lock(account_id).await;
+    let _initialization_guard = initialization_lock.lock().await;
+    if let Some(entry) = cached_session(account_id).await {
+        return Ok(entry);
+    }
+
     if let Some(parent) = std::path::Path::new(&session_path).parent() {
         std::fs::create_dir_all(parent)
             .map_err(|e| Error::Message(format!("创建 Telegram 会话目录失败: {e}")))?;
@@ -169,11 +156,52 @@ pub async fn get_or_create(
         updates: pool.updates,
         last_activity: Instant::now(),
     }));
-    guard
-        .as_mut()
-        .expect("session map initialized")
-        .insert(account_id, entry.clone());
+    let mut guard = SESSIONS.lock().await;
+    let map = guard.get_or_insert_with(HashMap::new);
+    if let Some(existing) = map.get(&account_id) {
+        return Ok(existing.clone());
+    }
+    map.insert(account_id, entry.clone());
     Ok(entry)
+}
+
+async fn cached_session(account_id: i64) -> Option<AccountSession> {
+    let entry = SESSIONS
+        .lock()
+        .await
+        .as_ref()
+        .and_then(|sessions| sessions.get(&account_id))
+        .cloned()?;
+    let expired = {
+        let session = entry.lock().await;
+        !matches!(session.phase, Phase::Authorized { .. })
+            && session.last_activity.elapsed() >= SESSION_TTL
+    };
+    if !expired {
+        return Some(entry);
+    }
+    let mut sessions = SESSIONS.lock().await;
+    if let Some(map) = sessions.as_mut() {
+        if map
+            .get(&account_id)
+            .is_some_and(|current| Arc::ptr_eq(current, &entry))
+        {
+            map.remove(&account_id);
+        }
+    }
+    None
+}
+
+static SESSION_INITIALIZATION_LOCKS: Mutex<Option<HashMap<i64, Arc<Mutex<()>>>>> =
+    Mutex::const_new(None);
+
+async fn session_initialization_lock(account_id: i64) -> Arc<Mutex<()>> {
+    let mut locks = SESSION_INITIALIZATION_LOCKS.lock().await;
+    let map = locks.get_or_insert_with(HashMap::new);
+    map.retain(|_, lock| Arc::strong_count(lock) > 1);
+    map.entry(account_id)
+        .or_insert_with(|| Arc::new(Mutex::new(())))
+        .clone()
 }
 
 /// Normalize URL aliases to the SOCKS scheme supported by grammers. Its SOCKS
@@ -211,6 +239,7 @@ mod proxy_tests {
         assert_eq!(mtproto_proxy_url("http://proxy.example:8080"), None);
     }
 }
+
 impl LoginSession {
     pub fn set_phase(&mut self, phase: Phase) {
         self.phase = phase;

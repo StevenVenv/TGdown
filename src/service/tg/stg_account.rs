@@ -18,7 +18,7 @@ pub async fn add(VJson(arg): VJson<TgAccountAdd>) -> impl IntoResponse {
     if let Err(e) = arg.validate() {
         return ApiResponse::bad_request(format!("参数校验失败: {e}"));
     }
-    // 按类型做业务校验：机器人必须有 Token，个人账号必须有手机号
+    // 个人账号可以在登录时再提供手机号。
     match arg.account_type.as_str() {
         "bot" => {
             if arg.bot_token.trim().is_empty() {
@@ -39,7 +39,13 @@ pub async fn edit(VJson(arg): VJson<TgAccountEdit>) -> impl IntoResponse {
     if let Err(e) = arg.validate() {
         return ApiResponse::bad_request(format!("参数校验失败: {e}"));
     }
+    let id = arg.id;
+    let reset_client =
+        arg.api_id.is_some() || arg.api_hash.is_some() || arg.status.as_deref() == Some("1");
     let r = TgAccountModel::edit(arg).await;
+    if reset_client && r.is_ok() {
+        super::login_pool::clear(id).await;
+    }
     ApiResponse::from_result(r)
 }
 
@@ -60,12 +66,9 @@ pub async fn check(
     let r = super::bot_check::check_bot(arg.id).await;
     match r {
         Ok(res) => {
-            let _ = crate::model::tg::model::mtg_account::TgAccountModel::update_status(
-                arg.id,
-                &res.status,
-                &res.message,
-            )
-            .await;
+            if let Err(error) = TgAccountModel::update_status(arg.id, &res.status).await {
+                return ApiResponse::<()>::from_result(Err(error));
+            }
             ApiResponse::ok(serde_json::json!({
                 "status": res.status,
                 "message": res.message,

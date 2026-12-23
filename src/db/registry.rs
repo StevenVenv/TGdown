@@ -62,6 +62,14 @@ fn build_options(cfg: &DbCfg) -> ConnectOptions {
         .connect_timeout(Duration::from_millis(cfg.connect_timeout))
         .idle_timeout(Duration::from_millis(cfg.idle_timeout))
         .sqlx_logging(cfg.enable_logging);
+    #[cfg(feature = "sqlite")]
+    if cfg.uri.starts_with("sqlite:") {
+        opt.map_sqlx_sqlite_opts(|options| {
+            options
+                .journal_mode(sea_orm::sqlx::sqlite::SqliteJournalMode::Wal)
+                .busy_timeout(Duration::from_secs(5))
+        });
+    }
     opt
 }
 
@@ -77,6 +85,12 @@ async fn init_registry() -> DbRegistry {
         async move {
             match Database::connect(build_options(&cfg)).await {
                 Ok(db) => {
+                    #[cfg(feature = "sqlite")]
+                    if cfg.bootstrap && db.get_database_backend() == DatabaseBackend::Sqlite {
+                        super::sqlite::bootstrap(&db)
+                            .await
+                            .expect("Failed to initialize local SQLite database");
+                    }
                     tracing::info!("Database [{}] connected", cfg.name);
                     Ok((cfg.name, db))
                 }

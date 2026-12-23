@@ -114,10 +114,21 @@ pub struct TgDownloadTaskList {
     pub list: Vec<TgDownloadTask>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// A message can be edited in place. Photo and document IDs are separate
+/// namespaces, and may exceed the range of JavaScript integers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TgMediaIdentity {
+    Photo(#[serde(with = "i64_to_string")] i64),
+    Document(#[serde(with = "i64_to_string")] i64),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TgDownloadRecord {
     pub record_id: u64,
     pub message_id: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_media: Option<TgMediaIdentity>,
     pub file_name: String,
     pub original_file_name: String,
     pub local_path: Option<String>,
@@ -129,8 +140,21 @@ pub struct TgDownloadRecord {
     pub publish_root_message_id: Option<i32>,
     #[serde(default)]
     pub cover_published: bool,
+    /// Legacy snapshots associated every non-video with the cover root. Only
+    /// an explicit per-image receipt proves that this file was uploaded.
+    #[serde(default)]
+    pub cover_image_confirmed: bool,
+    #[serde(default)]
+    pub cover_frames_sent: usize,
     #[serde(default)]
     pub publish_in_progress: bool,
+    /// Preview receipts are independent of the main destination's message IDs.
+    #[serde(default)]
+    pub preview_published: bool,
+    #[serde(default)]
+    pub preview_root_message_id: Option<i32>,
+    #[serde(default)]
+    pub preview_frames_sent: usize,
     pub media_type: String,
     pub caption: String,
     pub size: Option<u64>,
@@ -147,12 +171,14 @@ pub struct TgDownloadRecord {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TgDownloadTaskDetail {
     pub task: TgDownloadTask,
-    pub records: Vec<TgDownloadRecord>,
+    pub records: std::sync::Arc<Vec<TgDownloadRecord>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct TgMediaItem {
     pub message_id: i32,
+    #[serde(skip)]
+    pub source_media: Option<TgMediaIdentity>,
     pub file_name: String,
     pub media_type: String,
     pub size: Option<u64>,

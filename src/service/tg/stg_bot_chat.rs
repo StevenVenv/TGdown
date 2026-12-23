@@ -26,12 +26,7 @@ async fn sync_impl(bot_id: i64) -> Result<String> {
     let client = BotApiClient::with_proxy(&token, proxy.as_deref())?;
     // Reuse this response to avoid calling getMe twice for every session.
     let bot = client.get_me_info().await?;
-    let _ = crate::model::tg::model::mtg_account::TgAccountModel::update_status(
-        bot_id,
-        "0",
-        &format!("@{} 连接正常", bot.username),
-    )
-    .await;
+    crate::model::tg::model::mtg_account::TgAccountModel::update_status(bot_id, "0").await?;
 
     // 2. 拉取会话
     let mut chats = client.collect_chats().await?;

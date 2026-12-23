@@ -34,6 +34,7 @@ pub struct TgProxySave {
     #[validate(length(max = 128))]
     pub username: String,
     /// 为 None 表示不修改密码；为空字符串表示清除密码
+    #[validate(length(max = 512))]
     pub password: Option<String>,
     #[validate(length(max = 255))]
     pub remark: Option<String>,
@@ -46,6 +47,8 @@ pub struct TgProxyTest {
     pub host: String,
     #[validate(range(min = 1, max = 65535))]
     pub port: i32,
+    #[validate(length(max = 128))]
     pub username: String,
+    #[validate(length(max = 512))]
     pub password: String,
 }

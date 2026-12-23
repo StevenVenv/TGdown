@@ -34,17 +34,6 @@ async fn gen_captcha(arg: ClientInfo) -> CaptchaImage {
     }
 }
 
-pub async fn gen_wx_captcha() -> String {
-    let captcha = Captcha::new(5, 130, 40);
-    let captchtxt = captcha.text;
-    let wxcaptcha = format!("wx_{}", captchtxt);
-    let cache = CacheManager::instance().await;
-    let _ = cache
-        .set_string_ex(&wxcaptcha, captchtxt.as_str(), 300)
-        .await;
-    captchtxt
-}
-
 //滑动验证码生成
 async fn solid_captcha() {
     let width = 520;

@@ -47,6 +47,9 @@ impl App {
     }
     pub async fn db_init(self) -> Self {
         DB().await;
+        crate::model::tg::schema::ensure_schema()
+            .await
+            .expect("Failed to initialize Telegram database schema");
         if let Err(error) = stg_download::restore_tasks().await {
             tracing::warn!("无法恢复 TG 下载任务: {}", error);
         }

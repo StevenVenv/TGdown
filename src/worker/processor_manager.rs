@@ -5,7 +5,6 @@ use tracing::trace;
 use super::common::Processor;
 use super::{
     InvokeFunctionWorker, JobWorker, LoginInfoWorker, MailerWorker, RequestUrlWorker,
-    WxImageDownloadWorker,
 };
 
 pub const DEFAULT_QUEUES: &[&str] = &["default", "mailer", "logininfo"];
@@ -45,7 +44,6 @@ pub async fn processor_job() -> Processor {
     p.register(JobWorker::new());
     p.register(InvokeFunctionWorker::new());
     p.register(RequestUrlWorker::new());
-    p.register(WxImageDownloadWorker::new());
     trace!("done registering workers and queues");
     p
 }

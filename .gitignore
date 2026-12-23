@@ -22,5 +22,9 @@ target/
 
 # Local runtime state and secrets
 data/
+!/qiluo_vue/src/components/IconPicker/src/data/
 config/local.yaml
 *.session
+
+# Public frontend configuration template
+!/qiluo_vue/.env.example

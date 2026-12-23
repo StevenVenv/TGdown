@@ -88,7 +88,7 @@ pub async fn login(header: HeaderMap, VJson(arg): VJson<LoginParams>) -> impl In
         .get("user-agent")
         .and_then(|value| value.to_str().ok())
         .unwrap_or("unknown");
-    let useragent = login_info_function::get_user_agent_info(user_agent_str);
+    let useragent = login_info_function::get_user_agent_info(user_agent_str).await;
 
     let mut login_add = LoginInfoAdd {
         user_name: arg.username.clone(),

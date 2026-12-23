@@ -8,14 +8,63 @@ impl SysMenuModel {
     /// existing feature components behind its tabs. This is idempotent so
     /// older databases are upgraded automatically on application startup.
     pub async fn normalize_tg_download_menu() -> Result<()> {
-        let db = DB().await;
-        let Some(parent) = sys_menu::Entity::find()
+        let db = DB_WRITE().await;
+        let parent = match sys_menu::Entity::find()
             .filter(sys_menu::Column::Name.eq("TgDownload"))
             .one(db)
             .await?
-        else {
-            return Ok(());
+        {
+            Some(parent) => parent,
+            None => {
+                new_tg_menu(
+                    GID().await,
+                    0,
+                    "TgDownload",
+                    "TG 下载",
+                    "/tg-download",
+                    "#",
+                    10,
+                )
+                .insert(db)
+                .await?
+            }
         };
+        let settings = sys_menu::Entity::find()
+            .filter(sys_menu::Column::Pid.eq(parent.id))
+            .filter(sys_menu::Column::Name.is_in(["TgAppConfig", "TgAccountSettings"]))
+            .one(db)
+            .await?;
+        let settings_id = match settings {
+            Some(settings) => settings.id,
+            None => {
+                new_tg_menu(
+                    GID().await,
+                    parent.id,
+                    "TgAccountSettings",
+                    "账号设置",
+                    "account-settings",
+                    "views/Tg/AccountSettings/AccountSettings",
+                    0,
+                )
+                .insert(db)
+                .await?
+                .id
+            }
+        };
+        for menu_id in [parent.id, settings_id] {
+            if sys_role_menu::Entity::find_by_id((1_i64, menu_id))
+                .one(db)
+                .await?
+                .is_none()
+            {
+                sys_role_menu::Entity::insert(sys_role_menu::ActiveModel {
+                    role_id: Set(1),
+                    menu_id: Set(menu_id),
+                })
+                .exec(db)
+                .await?;
+            }
+        }
 
         if let Some(app_menu) = sys_menu::Entity::find()
             .filter(sys_menu::Column::Pid.eq(parent.id))
@@ -314,5 +363,40 @@ impl SysMenuModel {
             .all(db)
             .await?;
         Ok(res)
+    }
+}
+
+fn new_tg_menu(
+    id: i64,
+    pid: i64,
+    name: &str,
+    title: &str,
+    path: &str,
+    component: &str,
+    order: i32,
+) -> ActiveModel {
+    let now = Local::now().naive_local();
+    ActiveModel {
+        id: Set(id),
+        pid: Set(pid),
+        name: Set(Some(name.to_owned())),
+        title: Set(title.to_owned()),
+        path: Set(Some(path.to_owned())),
+        component: Set(Some(component.to_owned())),
+        menu_type: Set(if pid == 0 { "M" } else { "C" }.to_owned()),
+        order: Set(order),
+        hidden: Set("0".to_owned()),
+        status: Set("0".to_owned()),
+        no_cache: Set("0".to_owned()),
+        active_menu: Set("0".to_owned()),
+        always_show: Set("0".to_owned()),
+        breadcrumb: Set("1".to_owned()),
+        affix: Set("0".to_owned()),
+        no_tags_view: Set("0".to_owned()),
+        can_to: Set("0".to_owned()),
+        icon: Set(Some("vi-ep:download".to_owned())),
+        created_at: Set(Some(now)),
+        updated_at: Set(Some(now)),
+        ..Default::default()
     }
 }

@@ -1,19 +1,52 @@
 use crate::model::sys::args::aserve_info::*;
 use axum::response::sse::{Event, Sse};
 use futures::stream::{self, Stream};
+use once_cell::sync::Lazy;
 use std::result::Result;
+use std::sync::Arc;
+use std::time::Instant;
 use std::{convert::Infallible, time::Duration};
-use sysinfo::{Networks, System};
+use sysinfo::{Networks, ProcessRefreshKind, ProcessesToUpdate, System};
+use tokio::sync::Mutex;
 use tokio_stream::StreamExt as _;
 
-pub async fn server_event() -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
-    let stream = stream::repeat_with(move || {
-        let r = get_oper_sys_info();
-        let str = serde_json::to_string(&r).unwrap_or_else(|_| "0".to_string());
-        Event::default().data(str.clone())
+const SAMPLE_PERIOD: Duration = Duration::from_secs(2);
+
+// Only refresh while an SSE client polls. Keep the counters between samples
+// so CPU and network deltas span actual monitoring intervals.
+#[derive(Default)]
+struct Sampler {
+    system: System,
+    networks: Networks,
+    last: Option<(Instant, String)>,
+}
+
+static SAMPLER: Lazy<Arc<Mutex<Sampler>>> = Lazy::new(Arc::default);
+
+async fn sample(source: Arc<Mutex<Sampler>>) -> String {
+    let mut source = source.lock_owned().await;
+    if let Some((time, json)) = &source.last {
+        if time.elapsed() < SAMPLE_PERIOD {
+            return json.clone();
+        }
+    }
+    tokio::task::spawn_blocking(move || {
+        let sampler = &mut *source;
+        let info = get_oper_sys_info(&mut sampler.system, &mut sampler.networks);
+        let json = serde_json::to_string(&info).unwrap_or_else(|_| "0".to_owned());
+        sampler.last = Some((Instant::now(), json.clone()));
+        json
     })
-    .map(Ok)
-    .throttle(Duration::from_secs(2));
+    .await
+    .unwrap_or_else(|_| "0".to_owned())
+}
+
+pub async fn server_event() -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+    let stream = stream::unfold((), |()| async {
+        let data = sample(Arc::clone(&SAMPLER)).await;
+        Some((Ok(Event::default().data(data)), ()))
+    })
+    .throttle(SAMPLE_PERIOD);
 
     Sse::new(stream).keep_alive(
         axum::response::sse::KeepAlive::new()
@@ -22,10 +55,18 @@ pub async fn server_event() -> Sse<impl Stream<Item = Result<Event, Infallible>>
     )
 }
 
-fn get_oper_sys_info() -> SysInfo {
-    let mut sys: System = System::new_all();
-    sys.refresh_all();
-    let pid = sysinfo::get_current_pid().expect("failed to get PID");
+fn get_oper_sys_info(sys: &mut System, networks: &mut Networks) -> SysInfo {
+    sys.refresh_cpu_all();
+    sys.refresh_memory();
+    let pid = sysinfo::Pid::from_u32(std::process::id());
+    sys.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&[pid]),
+        true,
+        ProcessRefreshKind::nothing()
+            .with_memory()
+            .with_cpu()
+            .with_disk_usage(),
+    );
     let server = Server {
         oper_sys_name: System::name().unwrap_or_else(|| "unknown".to_owned()),
         host_name: System::host_name().unwrap_or_else(|| "unknown".to_owned()),
@@ -53,8 +94,8 @@ fn get_oper_sys_info() -> SysInfo {
     };
 
     let mut network: Vec<Network> = Vec::new();
-    let networks = Networks::new_with_refreshed_list();
-    for (interface_name, data) in &networks {
+    networks.refresh(true);
+    for (interface_name, data) in networks.iter() {
         network.push(Network {
             name: interface_name.to_string(),
             received: data.received(),
@@ -64,9 +105,12 @@ fn get_oper_sys_info() -> SysInfo {
         });
     }
     let cpus = sys.cpus();
-    let avg_freq: u64 = cpus.iter().map(|c| c.frequency()).sum::<u64>() / cpus.len() as u64;
+    let avg_freq: u64 = cpus.iter().map(|c| c.frequency()).sum::<u64>() / cpus.len().max(1) as u64;
     let cpu = Cpu {
-        name: sys.cpus()[0].brand().to_string(),
+        name: cpus
+            .first()
+            .map(|cpu| cpu.brand().to_owned())
+            .unwrap_or_default(),
         arch: std::env::consts::ARCH.to_string(),
         cores: System::physical_core_count()
             .map(|c| c.to_string())
@@ -94,5 +138,24 @@ fn get_oper_sys_info() -> SysInfo {
         process,
         network,
         cpu_load,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn simultaneous_monitors_share_a_sample_and_only_refresh_our_process() {
+        let source = Arc::new(Mutex::new(Sampler::default()));
+        let (a, b) = tokio::join!(sample(source.clone()), sample(source.clone()));
+        assert_eq!(a, b);
+        let _: SysInfo = serde_json::from_str(&a).unwrap();
+        let state = source.lock().await;
+        assert!(state
+            .system
+            .processes()
+            .keys()
+            .all(|pid| pid.as_u32() == std::process::id()));
     }
 }

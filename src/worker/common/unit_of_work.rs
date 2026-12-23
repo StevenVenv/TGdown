@@ -1,5 +1,5 @@
 use super::Job;
-use crate::cache::CacheManager;
+use crate::cache::{Cache, CacheManager};
 use crate::common::error::Result;
 use rand::RngExt;
 use sha2::{Digest, Sha256};
@@ -29,9 +29,13 @@ impl UnitOfWork {
     }
 
     pub async fn enqueue_direct(&self) -> Result<()> {
+        let cache = CacheManager::instance().await;
+        self.enqueue_using(&cache).await
+    }
+
+    async fn enqueue_using(&self, cache: &Cache) -> Result<()> {
         let mut job = self.job.clone();
         job.enqueued_at = Some(chrono::Utc::now().timestamp() as f64);
-        let cache = CacheManager::instance().await;
         if let Some(ref duration) = job.unique_for {
             let args_as_json_string: String = serde_json::to_string(&job.args)?;
             let digest = Sha256::digest(&args_as_json_string);
@@ -43,8 +47,8 @@ impl UnitOfWork {
                 "enqueue:unique:{}:{}:{}",
                 &job.queue, &job.class, &args_hash
             );
-            if cache
-                .set_nx_ex(&redis_key, "", duration.as_secs() as usize)
+            if !cache
+                .set_nx_ex(&redis_key, "", duration.as_secs().max(1) as usize)
                 .await?
             {
                 tracing::warn!("Job unique_for dedup skipped: class={}", &job.class);
@@ -95,13 +99,44 @@ impl UnitOfWork {
     pub async fn schedule(&mut self, duration: std::time::Duration) -> Result<()> {
         let enqueue_at = chrono::Utc::now() + chrono::Duration::from_std(duration).unwrap();
         let cache = CacheManager::instance().await;
-        let _ = cache
+        cache
             .zadd(
                 "schedule",
                 serde_json::to_string(&self.job)?,
                 enqueue_at.timestamp() as f64,
             )
-            .await;
+            .await?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cache::memory::MemoryCache;
+
+    #[tokio::test]
+    async fn unique_for_enqueues_first_job_only_and_allows_other_arguments() {
+        let cache = Cache::Memory(MemoryCache::new(String::new()));
+        let mut work = UnitOfWork::from_job_string(
+            r#"{"queue":"default","args":[1],"retry":false,"class":"test","jid":1,"created_at":0}"#
+                .into(),
+        )
+        .unwrap();
+        work.job.unique_for = Some(std::time::Duration::from_secs(60));
+        work.enqueue_using(&cache).await.unwrap();
+        work.job.jid = 2;
+        work.enqueue_using(&cache).await.unwrap();
+        work.job.jid = 3;
+        work.job.args = serde_json::json!([2]);
+        work.enqueue_using(&cache).await.unwrap();
+        for jid in [1, 3] {
+            let (_, json) = cache
+                .brpop(vec![work.queue.clone()], 1)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(UnitOfWork::from_job_string(json).unwrap().job.jid, jid);
+        }
     }
 }

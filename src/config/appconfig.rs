@@ -156,6 +156,9 @@ pub enum Format {
 pub struct DbCfg {
     pub name: String,
     pub uri: String,
+    /// Seed an empty local SQLite database on first start only.
+    #[serde(default)]
+    pub bootstrap: bool,
     #[serde(default = "default_max_connections")]
     pub max_connections: u32,
     #[serde(default = "default_min_connections")]
@@ -329,7 +332,14 @@ impl Server {
 /// ```yaml
 /// # config/development.yaml
 /// workers:
-///   mode: BackgroundQueue
+///   num_workers: 1
+///   tg_max_concurrent_tasks: 1
+///   tg_monitor_batch_size: 20
+///   tg_max_backfill_items: 500
+///   tg_image_memory_mib: 128
+///   tg_ffmpeg_threads: 1
+///   tg_ffmpeg_low_priority: true
+///   tg_sequential_downloads: true
 /// ```
 #[derive(Debug, Clone, Deserialize, Serialize, Default)]
 pub struct Workers {
@@ -338,6 +348,27 @@ pub struct Workers {
     pub queues: Option<Vec<String>>,
     /// The number of workers to start
     pub num_workers: u16,
+    /// Concurrent TG download/publish cycles in this process. Omit for no cap.
+    #[serde(default)]
+    pub tg_max_concurrent_tasks: Option<std::num::NonZeroU16>,
+    /// Target items in one incremental scan, capped at the previous 200-item limit.
+    #[serde(default)]
+    pub tg_monitor_batch_size: Option<std::num::NonZeroU16>,
+    /// Reject an oversized initial scan before downloading or advancing its cursor.
+    #[serde(default)]
+    pub tg_max_backfill_items: Option<std::num::NonZeroU16>,
+    /// Per-image decode and resize buffer budget. This does not cap process RSS.
+    #[serde(default)]
+    pub tg_image_memory_mib: Option<std::num::NonZeroU16>,
+    /// FFmpeg worker threads per codec/filter pool. Omit to use FFmpeg defaults.
+    #[serde(default)]
+    pub tg_ffmpeg_threads: Option<std::num::NonZeroU8>,
+    /// On Linux, give HTTP requests priority over FFmpeg when the CPU is busy.
+    #[serde(default)]
+    pub tg_ffmpeg_low_priority: bool,
+    /// Wait for each media chunk to be written before requesting the next one.
+    #[serde(default)]
+    pub tg_sequential_downloads: bool,
 }
 
 /// Server middleware configuration structure.
@@ -489,4 +520,34 @@ pub struct CacheConfig {
     pub namespace: Option<String>,
     pub url: Option<String>,
     pub pool_size: Option<u32>,
+}
+
+#[cfg(test)]
+mod lowmem_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires isolated TGDOWN_DATABASE_URL and TGDOWN_JWT_SECRET values; no I/O beyond config"]
+    fn lowmem_profile_loads_one_pool_and_bounded_workers() {
+        let config = AppConfig::load("lowmem".into()).unwrap();
+        assert_eq!(config.databases.len(), 1);
+        let db = &config.databases[0];
+        assert_eq!((db.min_connections, db.max_connections), (1, 4));
+        assert!(db.uri == std::env::var("TGDOWN_DATABASE_URL").unwrap());
+        assert!(config.auth.jwt.secret == std::env::var("TGDOWN_JWT_SECRET").unwrap());
+        let routing = config.db_routing.unwrap();
+        assert_eq!(routing.default.as_ref(), Some(&db.name));
+        assert_eq!(routing.write.as_ref(), Some(&db.name));
+        assert!(routing.reads.unwrap_or_default().is_empty());
+        assert_eq!(config.workers.num_workers, 1);
+        assert_eq!(config.workers.tg_max_concurrent_tasks.unwrap().get(), 1);
+        assert_eq!(config.workers.tg_monitor_batch_size.unwrap().get(), 20);
+        assert_eq!(config.workers.tg_max_backfill_items.unwrap().get(), 500);
+        assert_eq!(config.workers.tg_image_memory_mib.unwrap().get(), 128);
+        assert_eq!(config.workers.tg_ffmpeg_threads.unwrap().get(), 1);
+        assert!(config.workers.tg_ffmpeg_low_priority);
+        assert!(config.workers.tg_sequential_downloads);
+        assert_eq!(config.cache.cache_type, "memory");
+        assert!(config.cache.pool_size.is_some());
+    }
 }

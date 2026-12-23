@@ -5,10 +5,10 @@ use crate::model::sys::args::acache::CacheItem;
 use dashmap::DashMap;
 use ordered_float::OrderedFloat;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tokio::sync::RwLock;
+use tokio::sync::{Notify, RwLock};
 use tokio::time::interval;
 
 #[derive(Debug, Clone)]
@@ -66,8 +66,33 @@ impl MemoryItem {
 
 #[derive(Debug, Default, Clone)]
 struct SortedSet {
-    by_score: BTreeMap<OrderedFloat<f64>, String>,
+    by_score: BTreeMap<OrderedFloat<f64>, BTreeSet<String>>,
     by_member: HashMap<String, OrderedFloat<f64>>,
+}
+
+impl SortedSet {
+    // Job timestamps are shared. Moving a job must not remove its peers.
+    fn remove_from_score(&mut self, score: OrderedFloat<f64>, member: &str) {
+        if let Some(bucket) = self.by_score.get_mut(&score) {
+            bucket.remove(member);
+            if bucket.is_empty() {
+                self.by_score.remove(&score);
+            }
+        }
+    }
+
+    fn insert(&mut self, member: String, score: OrderedFloat<f64>, count_changes: bool) -> i64 {
+        let previous = self.by_member.get(&member).copied();
+        if let Some(old) = previous {
+            if old == score {
+                return 0;
+            }
+            self.remove_from_score(old, &member);
+        }
+        self.by_member.insert(member.clone(), score);
+        self.by_score.entry(score).or_default().insert(member);
+        i64::from(previous.is_none() || count_changes)
+    }
 }
 
 #[derive(Debug)]
@@ -75,6 +100,7 @@ pub struct MemoryCache {
     storage: Arc<DashMap<String, MemoryItem>>,
     namespace: Arc<RwLock<String>>,
     lists: Arc<DashMap<String, VecDeque<String>>>,
+    list_changed: Arc<Notify>,
     sets: Arc<DashMap<String, DashMap<String, bool>>>,
     sorted_sets: Arc<DashMap<String, SortedSet>>,
 }
@@ -85,6 +111,7 @@ impl MemoryCache {
             storage: Arc::new(DashMap::new()),
             namespace: Arc::new(RwLock::new(namespace)),
             lists: Arc::new(DashMap::new()),
+            list_changed: Arc::new(Notify::new()),
             sets: Arc::new(DashMap::new()),
             sorted_sets: Arc::new(DashMap::new()),
         };
@@ -276,7 +303,7 @@ impl MemoryCache {
 
             let display_key = key.clone();
 
-            let count = entry.value().by_score.len();
+            let count = entry.value().by_member.len();
             items.push(CacheItem {
                 key: display_key,
                 value: format!("ZSET ({} members)", count),
@@ -375,6 +402,7 @@ impl MemoryCache {
             storage: Arc::clone(&self.storage),
             namespace: Arc::new(RwLock::new(namespace)),
             lists: Arc::clone(&self.lists),
+            list_changed: Arc::clone(&self.list_changed),
             sets: Arc::clone(&self.sets),
             sorted_sets: Arc::clone(&self.sorted_sets),
         }
@@ -402,17 +430,34 @@ impl MemoryCache {
     pub async fn brpop(
         &self,
         keys: Vec<String>,
-        _timeout: usize,
+        timeout: usize,
     ) -> Result<Option<(String, String)>> {
-        for key in keys {
-            let namespaced_key = self.get_namespaced_key(&key).await;
-            if let Some(mut list) = self.lists.get_mut(&namespaced_key) {
-                if let Some(value) = list.pop_back() {
-                    return Ok(Some((key, value)));
-                }
-            }
+        if keys.is_empty() {
+            return Ok(None);
         }
-        Ok(None)
+        let namespaced = self.namespaced_keys(keys.clone()).await;
+        let wait = async {
+            loop {
+                // Subscribe before checking: a push between the scan and await must wake us.
+                let changed = self.list_changed.notified();
+                for (key, name) in keys.iter().zip(&namespaced) {
+                    if let Some(mut list) = self.lists.get_mut(name) {
+                        if let Some(value) = list.pop_back() {
+                            return (key.clone(), value);
+                        }
+                    }
+                }
+                changed.await;
+            }
+        };
+        if timeout == 0 {
+            return Ok(Some(wait.await));
+        }
+        Ok(
+            tokio::time::timeout(Duration::from_secs(timeout as u64), wait)
+                .await
+                .ok(),
+        )
     }
 
     pub async fn sadd(&self, key: &str, members: &[&str]) -> Result<i64> {
@@ -441,35 +486,42 @@ impl MemoryCache {
         }
 
         let item = MemoryItem::new(value.to_string(), Some(ttl_in_seconds as i32));
-        let mut inserted = false;
-        self.storage.entry(namespaced_key).or_insert_with(|| {
-            inserted = true;
-            item
-        });
-
-        Ok(inserted)
+        use dashmap::mapref::entry::Entry;
+        match self.storage.entry(namespaced_key) {
+            Entry::Occupied(mut existing) if existing.get().is_expired() => {
+                existing.insert(item);
+            }
+            Entry::Occupied(_) => return Ok(false),
+            Entry::Vacant(empty) => {
+                empty.insert(item);
+            }
+        }
+        Ok(true)
     }
 
     pub async fn zrange(&self, key: &str, start: i64, stop: i64) -> Result<Vec<String>> {
         let namespaced_key = self.get_namespaced_key(key).await;
         if let Some(sorted_set) = self.sorted_sets.get(&namespaced_key) {
-            let len = sorted_set.by_score.len() as i64;
+            let len = sorted_set.by_member.len() as i64;
             let start = if start < 0 {
                 (len + start).max(0)
             } else {
-                start.min(len)
-            } as usize;
+                start
+            };
             let stop = if stop < 0 {
-                (len + stop).max(0)
+                len + stop
             } else {
                 stop.min(len - 1)
-            } as usize;
-
+            };
+            if start > stop {
+                return Ok(Vec::new());
+            }
             let result = sorted_set
                 .by_score
                 .values()
-                .skip(start)
-                .take(stop - start + 1)
+                .flatten()
+                .skip(start as usize)
+                .take((stop - start + 1) as usize)
                 .cloned()
                 .collect();
             Ok(result)
@@ -488,13 +540,16 @@ impl MemoryCache {
     ) -> Result<Vec<String>> {
         let namespaced_key = self.get_namespaced_key(key).await;
         if let Some(sorted_set) = self.sorted_sets.get(&namespaced_key) {
-            // BTreeMap range 直接按 score 范围切，O(log n + m)
+            if min_score > max_score || offset < 0 {
+                return Ok(Vec::new());
+            }
             let result = sorted_set
                 .by_score
                 .range(OrderedFloat(min_score)..=OrderedFloat(max_score))
-                .map(|(_, member)| member.clone())
+                .flat_map(|(_, bucket)| bucket)
                 .skip(offset as usize)
                 .take(count as usize)
+                .cloned()
                 .collect();
             Ok(result)
         } else {
@@ -509,21 +564,7 @@ impl MemoryCache {
     {
         let namespaced_key = self.get_namespaced_key(key).await;
         let mut entry = self.sorted_sets.entry(namespaced_key).or_default();
-        let value_str = value.to_string();
-        let score_val = OrderedFloat(score.into());
-
-        // 若已存在，先从 by_score 删除旧记录
-        if let Some(&old_score) = entry.by_member.get(&value_str) {
-            entry.by_score.remove(&old_score);
-        }
-
-        let is_new = entry
-            .by_member
-            .insert(value_str.clone(), score_val)
-            .is_none();
-        entry.by_score.insert(score_val, value_str);
-
-        Ok(if is_new { 1 } else { 0 })
+        Ok(entry.insert(value.to_string(), OrderedFloat(score.into()), false))
     }
 
     pub async fn zrem<V>(&self, key: &str, value: V) -> Result<bool>
@@ -534,7 +575,7 @@ impl MemoryCache {
         if let Some(mut sorted_set) = self.sorted_sets.get_mut(&namespaced_key) {
             let value_str = value.to_string();
             if let Some(score) = sorted_set.by_member.remove(&value_str) {
-                sorted_set.by_score.remove(&score);
+                sorted_set.remove_from_score(score, &value_str);
                 Ok(true)
             } else {
                 Ok(false)
@@ -551,7 +592,11 @@ impl MemoryCache {
         let namespaced_key = self.get_namespaced_key(key).await;
         let mut list = self.lists.entry(namespaced_key).or_default();
         list.push_front(value.to_string());
-        Ok(list.len() as i64)
+        let len = list.len() as i64;
+        drop(list);
+        // Listeners can be waiting on disjoint queues or namespaces.
+        self.list_changed.notify_waiters();
+        Ok(len)
     }
 
     pub async fn zadd_ch<V, S>(&self, key: &str, value: V, score: S) -> Result<i64>
@@ -559,8 +604,9 @@ impl MemoryCache {
         V: ToString + Send + Sync,
         S: Into<f64> + Send + Sync,
     {
-        // 在 Memory 实现中，zadd_ch 和 zadd 行为相同
-        self.zadd(key, value, score).await
+        let namespaced_key = self.get_namespaced_key(key).await;
+        let mut entry = self.sorted_sets.entry(namespaced_key).or_default();
+        Ok(entry.insert(value.to_string(), OrderedFloat(score.into()), true))
     }
 }
 
@@ -570,8 +616,104 @@ impl Clone for MemoryCache {
             storage: Arc::clone(&self.storage),
             namespace: Arc::clone(&self.namespace),
             lists: Arc::clone(&self.lists),
+            list_changed: Arc::clone(&self.list_changed),
             sets: Arc::clone(&self.sets),
             sorted_sets: Arc::clone(&self.sorted_sets),
         }
+    }
+}
+
+#[cfg(test)]
+mod queue_tests {
+    use super::*;
+    use tokio::time::{timeout, Instant};
+
+    #[tokio::test]
+    async fn expired_unique_key_can_be_claimed_before_background_cleanup() {
+        let cache = MemoryCache::new(String::new());
+        cache.set_string_ex("unique", "old", 0).await.unwrap();
+        assert!(cache.set_nx_ex("unique", "new", 60).await.unwrap());
+        assert!(!cache.set_nx_ex("unique", "duplicate", 60).await.unwrap());
+        assert_eq!(cache.get_string("unique").await.unwrap(), "new");
+    }
+
+    #[tokio::test]
+    async fn empty_pop_waits_for_its_timeout() {
+        let cache = MemoryCache::new(String::new());
+        let start = Instant::now();
+        assert_eq!(cache.brpop(vec!["jobs".into()], 1).await.unwrap(), None);
+        assert!(start.elapsed() >= Duration::from_millis(950));
+    }
+
+    #[tokio::test]
+    async fn blocked_consumers_share_wakeups_but_not_namespaces_or_messages() {
+        let cache = MemoryCache::new("main".into());
+        let other = cache.with_namespace("other".into()).await;
+        let listen = |client: MemoryCache, key: &'static str| {
+            tokio::spawn(async move { client.brpop(vec![key.into()], 0).await.unwrap().unwrap().1 })
+        };
+        let first = listen(cache.clone(), "jobs");
+        let second = listen(cache.clone(), "jobs");
+        let different = listen(cache.clone(), "other-jobs");
+        let isolated = listen(other.clone(), "jobs");
+        tokio::task::yield_now().await;
+        assert!(!first.is_finished() && !second.is_finished());
+        cache.lpush("jobs", "a").await.unwrap();
+        cache.lpush("jobs", "b").await.unwrap();
+        timeout(Duration::from_secs(2), async {
+            let mut values = [first.await.unwrap(), second.await.unwrap()];
+            values.sort();
+            assert_eq!(values, ["a", "b"]);
+            assert!(!isolated.is_finished() && !different.is_finished());
+            other.lpush("jobs", "c").await.unwrap();
+            cache.lpush("other-jobs", "d").await.unwrap();
+            assert_eq!(isolated.await.unwrap(), "c");
+            assert_eq!(different.await.unwrap(), "d");
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn pop_respects_queue_priority_and_fifo() {
+        let cache = MemoryCache::new("main".into());
+        cache.lpush("normal", 1).await.unwrap();
+        cache.lpush("urgent", 2).await.unwrap();
+        cache.lpush("urgent", 3).await.unwrap();
+        for (key, value) in [("urgent", "2"), ("urgent", "3"), ("normal", "1")] {
+            let job = cache
+                .brpop(vec!["urgent".into(), "normal".into()], 1)
+                .await
+                .unwrap();
+            assert_eq!(job, Some((key.into(), value.into())));
+        }
+    }
+
+    #[tokio::test]
+    async fn periodic_jobs_can_share_a_second_and_reschedule_independently() {
+        let cache = MemoryCache::new(String::new());
+        for job in ["c", "a", "b"] {
+            assert_eq!(cache.zadd("schedule", job, 10).await.unwrap(), 1);
+        }
+        assert_eq!(
+            cache.zrange("schedule", 0, -1).await.unwrap(),
+            ["a", "b", "c"]
+        );
+        assert_eq!(
+            cache
+                .zrangebyscore_limit("schedule", 10., 10., 1, 1)
+                .await
+                .unwrap(),
+            ["b"]
+        );
+        assert_eq!(cache.zadd_ch("schedule", "a", 20).await.unwrap(), 1);
+        assert_eq!(cache.zadd_ch("schedule", "a", 20).await.unwrap(), 0);
+        assert_eq!(cache.zadd("schedule", "b", 20).await.unwrap(), 0);
+        assert!(cache.zrem("schedule", "a").await.unwrap());
+        assert_eq!(cache.zrange("schedule", -2, -1).await.unwrap(), ["c", "b"]);
+        assert!(cache.zrange("schedule", 2, 0).await.unwrap().is_empty());
+        assert!(cache.zrem("schedule", "b").await.unwrap());
+        assert!(cache.zrem("schedule", "c").await.unwrap());
+        assert!(cache.zrange("schedule", 0, -1).await.unwrap().is_empty());
     }
 }

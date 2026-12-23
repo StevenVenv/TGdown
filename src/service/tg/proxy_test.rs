@@ -1,6 +1,5 @@
 use crate::common::error::{Error, Result};
 use crate::model::tg::args::atg_proxy::TgProxyTest;
-use crate::model::tg::model::mtg_proxy::TgProxyModel;
 use std::time::Instant;
 
 /// 连通性测试结果
@@ -15,18 +14,14 @@ pub struct ProxyTestResult {
     pub exit_ip: Option<String>,
 }
 
-/// 测试 SOCKS5 代理连通性
-///
-/// 分两步：
-/// 1. 通过代理访问 Telegram 的 DC 地址，验证代理本身可用；
-/// 2. 通过代理访问公网 IP 接口，确认出口 IP 已变化（证明流量确实走了代理）。
+/// 测试通过 SOCKS5 访问 Cloudflare Trace 的 HTTPS 连通性。这里不写入已保存配置。
 pub async fn test_proxy(arg: &TgProxyTest) -> Result<ProxyTestResult> {
     let proxy_url = build_proxy_url(&arg.host, arg.port, &arg.username, &arg.password)?;
 
     // 构建带 socks5 代理的 HTTP 客户端
     let client = build_client(&proxy_url)?;
 
-    // 第一步：测代理是否可用（访问 Cloudflare 的 trace 接口）
+    // 此项检测不代表 Telegram 服务可用。
     let start = Instant::now();
     let resp = client
         .get("https://www.cloudflare.com/cdn-cgi/trace")
@@ -38,13 +33,14 @@ pub async fn test_proxy(arg: &TgProxyTest) -> Result<ProxyTestResult> {
 
     match resp {
         Ok(r) if r.status().is_success() => {
-            let body = r.text().await.unwrap_or_default();
+            let body = r
+                .text()
+                .await
+                .map_err(|_| Error::Message("代理检测响应读取失败".into()))?;
             let exit_ip = body
                 .lines()
                 .find(|l| l.starts_with("ip="))
                 .map(|l| l.trim_start_matches("ip=").to_string());
-
-            let _ = TgProxyModel::record_check(true, latency, None).await;
 
             Ok(ProxyTestResult {
                 ok: true,
@@ -55,12 +51,10 @@ pub async fn test_proxy(arg: &TgProxyTest) -> Result<ProxyTestResult> {
         }
         Ok(r) => {
             let msg = format!("代理返回异常状态: HTTP {}", r.status());
-            let _ = TgProxyModel::record_check(false, latency, Some(msg.clone())).await;
             Err(Error::Message(msg))
         }
         Err(e) => {
-            let msg = format!("代理连接失败: {e}");
-            let _ = TgProxyModel::record_check(false, latency, Some(msg.clone())).await;
+            let msg = format!("代理连接失败: {}", e.without_url());
             Err(Error::Message(msg))
         }
     }

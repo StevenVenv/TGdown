@@ -9,6 +9,9 @@ target/
 # 本地数据库文件
 *.db
 *.db-journal
+*.db-wal
+*.db-shm
+config/local.yaml
 
 # 日志文件
 logs/

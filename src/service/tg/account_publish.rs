@@ -372,16 +372,33 @@ pub async fn send_account_album(
         .send_album(peer, medias)
         .await
         .map_err(account_error)?;
-    Ok(sent
-        .into_iter()
-        .flatten()
-        .map(|message| message.id())
-        .collect())
+    checked_receipts(
+        items.len(),
+        sent.into_iter().map(|message| message.map(|m| m.id())),
+    )
+}
+
+/// A missing position must never shift later Telegram IDs to a different source.
+pub(super) fn checked_receipts(
+    expected: usize,
+    ids: impl IntoIterator<Item = Option<i32>>,
+) -> Result<Vec<i32>> {
+    let ids: Vec<_> = ids.into_iter().collect();
+    let mut seen = std::collections::HashSet::new();
+    if expected == 0
+        || ids.len() != expected
+        || ids
+            .iter()
+            .any(|id| !id.is_some_and(|id| id > 0 && seen.insert(id)))
+    {
+        return Err(Error::Message(
+            "Telegram 发送回执缺失或不匹配，请核对目标群组后再继续".into(),
+        ));
+    }
+    Ok(ids.into_iter().flatten().collect())
 }
 
 /// Forward source messages without downloading or re-uploading their media.
-/// The returned vector preserves the input index; `None` means Telegram could
-/// not forward that source message.
 pub async fn forward_account_messages(
     account_id: i64,
     source_chat_id: &str,
@@ -389,7 +406,7 @@ pub async fn forward_account_messages(
     destination_chat_id: &str,
     destination_chat_type: &str,
     message_ids: &[i32],
-) -> Result<Vec<Option<i32>>> {
+) -> Result<Vec<i32>> {
     if message_ids.is_empty() {
         return Ok(Vec::new());
     }
@@ -400,8 +417,28 @@ pub async fn forward_account_messages(
         .forward_messages(destination, message_ids, source)
         .await
         .map_err(account_error)?;
-    Ok(forwarded
-        .into_iter()
-        .map(|message| message.map(|item| item.id()))
-        .collect())
+    checked_receipts(
+        message_ids.len(),
+        forwarded
+            .into_iter()
+            .map(|message| message.map(|item| item.id())),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn receipts_require_exact_positive_distinct_ids_in_every_position() {
+        use super::checked_receipts;
+        assert_eq!(checked_receipts(2, [Some(10), Some(11)]).unwrap(), [10, 11]);
+        for ids in [
+            vec![Some(10)],
+            vec![None, Some(10)],
+            vec![Some(0), Some(11)],
+            vec![Some(10), Some(10)],
+            vec![Some(1), Some(2), Some(3)],
+        ] {
+            assert!(checked_receipts(2, ids).is_err());
+        }
+    }
 }

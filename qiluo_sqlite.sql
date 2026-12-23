@@ -1,7 +1,5 @@
-PRAGMA foreign_keys=OFF;
-BEGIN TRANSACTION;
+-- First-run schema and seed data. The caller owns the transaction.
 
-DROP TABLE IF EXISTS `seaql_migrations`;
 CREATE TABLE `seaql_migrations` (
   `version` TEXT NOT NULL PRIMARY KEY,
   `applied_at` INTEGER NOT NULL
@@ -10,7 +8,6 @@ CREATE TABLE `seaql_migrations` (
 INSERT INTO `seaql_migrations` (`version`, `applied_at`) VALUES('m20220101_000001_create_table', 1723226505);
 INSERT INTO `seaql_migrations` (`version`, `applied_at`) VALUES('m20220101_000002_create_codegen_config', 1778843787);
 
-DROP TABLE IF EXISTS `sys_api_permission`;
 CREATE TABLE `sys_api_permission` (
   `id` INTEGER NOT NULL PRIMARY KEY,
   `api` TEXT NOT NULL,
@@ -102,27 +99,6 @@ INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, 
 INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7252729164858299392, '/sys/role/user_role_name_list', 'Get', '获取用户拥有的角色名称列表', '0', NULL, 14, '2024-10-18 01:16:22');
 INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7252738573697192960, '/sys/dept/user_dept_name_list', 'Get', '获取用户拥有的部门名称列表', '0', NULL, 44, '2024-10-18 01:53:45');
 INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7253067149336286208, '/sys/user/update_role_or_dept', 'Post', '更新用户拥有的用户部门和用户角色', '0', NULL, 57, '2024-10-18 23:39:24');
-INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7348333842530210816, '/wechat/wxaccounts/del', 'Delete', '删除微信公众号', '0', NULL, 76, '2025-07-08 20:55:13');
-INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7348333842559570944, '/wechat/wxaccounts/edit', 'Put', '编辑微信公众号', '0', NULL, 77, '2025-07-08 20:55:14');
-INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7348333842567959552, '/wechat/wxaccounts/list', 'Get', '获取微信公众号列表', '0', NULL, 78, '2025-07-08 20:55:14');
-INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7348333842572153856, '/wechat/wxaccounts/add', 'Post', '添加微信公众号', '0', NULL, 79, '2025-07-08 20:55:14');
-INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7348333842584736768, '/wechat/wxautoreplies/add', 'Post', '添加自动回复', '0', NULL, 80, '2025-07-08 20:55:14');
-INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7348333842609902592, '/wechat/wxautoreplies/del', 'Delete', '删除自动回复', '0', NULL, 81, '2025-07-08 20:55:14');
-INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7348333842635068416, '/wechat/wxautoreplies/list', 'Get', '获取自动回复列表', '0', NULL, 82, '2025-07-08 20:55:14');
-INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7348333843008361472, '/wechat/wxautoreplies/edit', 'Put', '编辑自动回复', '0', NULL, 83, '2025-07-08 20:55:14');
-INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7348333843016750080, '/wechat/wxmenus/list', 'Get', '获取微信菜单列表', '0', NULL, 84, '2025-07-08 20:55:14');
-INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7348333843071276032, '/wechat/wxmenus/del', 'Delete', '删除微信菜单', '0', NULL, 85, '2025-07-08 20:55:14');
-INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7348333843075470336, '/wechat/wxmenus/pull_menu', 'Post', '发布菜单到微信', '0', NULL, 86, '2025-07-08 20:55:14');
-INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7348333843092247552, '/wechat/wxmenus/add', 'Post', '添加微信菜单', '0', NULL, 87, '2025-07-08 20:55:14');
-INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7348333843100636160, '/wechat/wxmenus/edit', 'Put', '编辑微信菜单', '0', NULL, 88, '2025-07-08 20:55:14');
-INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7348333843104830464, '/wechat/wxmessages/list', 'Get', '获取微信消息列表', '0', NULL, 89, '2025-07-08 20:55:14');
-INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7348333843125801984, '/wechat/wxmessages/edit', 'Put', '编辑微信消息', '0', NULL, 90, '2025-07-08 20:55:14');
-INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7348333843138384896, '/wechat/wxmessages/del', 'Delete', '删除微信消息', '0', NULL, 91, '2025-07-08 20:55:14');
-INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7348333843150967808, '/wechat/wxmessages/add', 'Post', '添加微信消息', '0', NULL, 92, '2025-07-08 20:55:14');
-INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7348333843159356416, '/wechat/wxusers/add', 'Post', '添加微信用户', '0', NULL, 93, '2025-07-08 20:55:14');
-INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7348333843167745024, '/wechat/wxusers/edit', 'Put', '编辑微信用户', '0', NULL, 94, '2025-07-08 20:55:14');
-INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7348333843180327936, '/wechat/wxusers/del', 'Delete', '删除微信用户', '0', NULL, 95, '2025-07-08 20:55:14');
-INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7348333843184522240, '/wechat/wxusers/list', 'Get', '获取微信用户列表', '0', NULL, 96, '2025-07-08 20:55:14');
 INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7385368752226735104, '/test/test_api/list', 'Get', '获取列表', '0', NULL, 75, '2025-10-19 01:38:44');
 INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7385368752235123712, '/test/test_api/del', 'Delete', '删除TestApi', '0', NULL, 76, '2025-10-19 01:38:44');
 INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7385368752239318016, '/test/test_api/add', 'Post', '添加TestApi', '0', NULL, 77, '2025-10-19 01:38:44');
@@ -236,49 +212,16 @@ INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, 
 INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7463953203151672320, '/game/script/publish', 'Post', '发布脚本', '0', NULL, 86, '2026-05-23 22:05:17');
 INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7463953203185226752, '/game/script/logs', 'Get', '脚本日志', '0', NULL, 87, '2026-05-23 22:05:17');
 INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7463953203189421056, '/game/script/delete', 'Delete', '删除脚本', '0', NULL, 88, '2026-05-23 22:05:17');
-INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7467279059899028480, '/wechat/wxpay/notify/{account_id}', 'Post', '支付回调通知', '0', NULL, 29, '2026-06-02 02:21:03');
-INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7467279059911611392, '/wechat/wxpay/query_order', 'Post', '查询订单状态', '0', NULL, 30, '2026-06-02 02:21:03');
-INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7467279059915805696, '/wechat/wxpay/refunds', 'Get', '获取退款列表', '0', NULL, 31, '2026-06-02 02:21:03');
-INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7467279059924194304, '/wechat/wxpay/close_order', 'Post', '关闭订单', '0', NULL, 32, '2026-06-02 02:21:03');
-INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7467279059928388608, '/wechat/wxpay/create_order', 'Post', '创建支付订单', '0', NULL, 33, '2026-06-02 02:21:03');
-INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7467279059932582912, '/wechat/wxpay/refund', 'Post', '申请退款', '0', NULL, 34, '2026-06-02 02:21:03');
-INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7467279059940971520, '/wechat/wxpay/orders', 'Get', '获取支付订单列表', '0', NULL, 35, '2026-06-02 02:21:03');
-INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7467279059945165824, '/wechat/wxmessages/conversation', 'Get', '获取会话消息列表', '0', NULL, 36, '2026-06-02 02:21:03');
-INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7467279059961943040, '/wechat/wxmessages/reply', 'Post', '手动回复消息', '0', NULL, 39, '2026-06-02 02:21:03');
-INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7467279059999691776, '/wechat/wxmenus/sync_menu', 'Post', '从微信同步菜单到本地', '0', NULL, 45, '2026-06-02 02:21:03');
-INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7467279060016468992, '/wechat/wxmenus/delete_remote_menu', 'Post', '删除微信服务器上的自定义菜单', '0', NULL, 48, '2026-06-02 02:21:03');
-INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7467279060029051904, '/wechat/official_account/callback', 'Post', '微信公众号消息回调', '0', NULL, 49, '2026-06-02 02:21:03');
-INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7467279060037440512, '/wechat/official_account/verify', 'Get', '微信公众号验证', '0', NULL, 50, '2026-06-02 02:21:03');
-INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7467279060041634816, '/wechat/wxtemplates/send', 'Post', '发送模板消息', '0', NULL, 51, '2026-06-02 02:21:03');
-INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7467279060045829120, '/wechat/wxtemplates/del', 'Delete', '删除微信模板', '0', NULL, 52, '2026-06-02 02:21:03');
-INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7467279060050023424, '/wechat/wxtemplates/list', 'Get', '获取微信模板列表', '0', NULL, 53, '2026-06-02 02:21:03');
-INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7467279060058412032, '/wechat/wxtemplates/sync', 'Post', '从微信服务器同步模板', '0', NULL, 54, '2026-06-02 02:21:03');
-INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7467279060062606336, '/wechat/wxtemplates/add', 'Post', '添加微信模板', '0', NULL, 55, '2026-06-02 02:21:03');
-INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7467279060066800640, '/wechat/wxtemplates/logs', 'Get', '获取模板发送日志', '0', NULL, 56, '2026-06-02 02:21:03');
-INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7467279060075189248, '/wechat/wxtemplates/edit', 'Put', '编辑微信模板', '0', NULL, 57, '2026-06-02 02:21:03');
 INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7467279060100355072, '/sys/mailer/config', 'Get', '获取邮件配置', '0', NULL, 62, '2026-06-02 02:21:03');
 INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7467279060104549376, '/sys/mailer/send', 'Post', '发送邮件', '0', NULL, 63, '2026-06-02 02:21:03');
 INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7467279060112937984, '/sys/mailer/log_list', 'Get', '获取邮件日志列表', '0', NULL, 64, '2026-06-02 02:21:03');
 INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7467279060117132288, '/sys/mailer/send_template', 'Post', '发送模板邮件', '0', NULL, 65, '2026-06-02 02:21:03');
-INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7467293259341927424, '/wechat/wxmessages/stream', 'Get', 'SSE消息推送', '0', NULL, 5, '2026-06-02 03:17:29');
-INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7467489282072941568, '/wechat/wxmaterials/sync_materials', 'Post', '从微信同步素材到本地', '0', NULL, 136, '2026-06-02 16:16:24');
-INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7467489282081330176, '/wechat/wxmaterials/upload_news', 'Post', '上传永久图文素材到微信', '0', NULL, 137, '2026-06-02 16:16:24');
-INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7467489282085524480, '/wechat/wxmaterials/list', 'Get', '获取微信素材列表', '0', NULL, 138, '2026-06-02 16:16:24');
-INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7467489282089718784, '/wechat/wxmaterials/edit', 'Put', '编辑微信素材', '0', NULL, 139, '2026-06-02 16:16:24');
-INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7467489282093913088, '/wechat/wxmaterials/del', 'Delete', '删除微信素材', '0', NULL, 140, '2026-06-02 16:16:24');
-INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7467489282098107392, '/wechat/wxmaterials/upload_temp_media', 'Post', '上传临时素材到微信', '0', NULL, 141, '2026-06-02 16:16:24');
-INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7467489282102301696, '/wechat/wxmaterials/upload_permanent_media', 'Post', '上传永久素材到微信', '0', NULL, 142, '2026-06-02 16:16:24');
-INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7467489282106496000, '/wechat/wxmaterials/material_count', 'Post', '获取微信素材计数', '0', NULL, 143, '2026-06-02 16:16:24');
-INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7467489282110690304, '/wechat/wxmaterials/delete_remote_media', 'Post', '删除微信服务器上的永久素材', '0', NULL, 144, '2026-06-02 16:16:24');
-INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7467489282114884608, '/wechat/wxmaterials/upload_file', 'Post', '上传文件到服务器本地', '0', NULL, 145, '2026-06-02 16:16:24');
-INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7467489282119078912, '/wechat/wxmaterials/add', 'Post', '添加微信素材', '0', NULL, 146, '2026-06-02 16:16:24');
 INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7467596925076673536, '/sys/mailer/template/edit', 'Put', '编辑邮件模板', '0', NULL, 91, '2026-06-02 23:24:08');
 INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7467596925085062144, '/sys/mailer/template/del/{id}', 'Delete', '删除邮件模板', '0', NULL, 92, '2026-06-02 23:24:08');
 INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7467596925089256448, '/sys/mailer/template/list', 'Get', '获取邮件模板列表', '0', NULL, 93, '2026-06-02 23:24:08');
 INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7467596925093450752, '/sys/mailer/template/add', 'Post', '新增邮件模板', '0', NULL, 94, '2026-06-02 23:24:08');
 INSERT INTO `sys_api_permission` (`id`, `api`, `method`, `apiname`, `logcache`, `remark`, `sort`, `created_at`) VALUES(7467601014565016576, '/sys/mailer/template/del', 'Delete', '删除邮件模板', '0', NULL, 6, '2026-06-02 23:40:23');
 
-DROP TABLE IF EXISTS `sys_codegen_config`;
 CREATE TABLE `sys_codegen_config` (
   `id` INTEGER NOT NULL PRIMARY KEY,
   `module_name` TEXT NOT NULL,
@@ -293,7 +236,6 @@ INSERT INTO `sys_codegen_config` (`id`, `module_name`, `table_name`, `config_jso
 INSERT INTO `sys_codegen_config` (`id`, `module_name`, `table_name`, `config_json`, `created_at`, `updated_at`) VALUES(7461390264666330112, 'test', 'test_category', '[{"field_name":"id","show_in_list":true,"show_in_search":false,"show_in_form":false,"component":null,"show_in_detail":true,"sortable":null,"sort_priority":null,"sort_order":null,"label":null,"required":true,"min_length":null,"max_length":null,"pattern":null,"pattern_message":null,"relation_target":null,"relation_display_field":null},{"field_name":"name","show_in_list":true,"show_in_search":true,"show_in_form":true,"component":null,"show_in_detail":true,"sortable":null,"sort_priority":null,"sort_order":null,"label":null,"required":false,"min_length":null,"max_length":null,"pattern":null,"pattern_message":null,"relation_target":null,"relation_display_field":null},{"field_name":"description","show_in_list":true,"show_in_search":true,"show_in_form":true,"component":"InputTextarea","show_in_detail":true,"sortable":null,"sort_priority":null,"sort_order":null,"label":null,"required":false,"min_length":null,"max_length":null,"pattern":null,"pattern_message":null,"relation_target":null,"relation_display_field":null},{"field_name":"sort","show_in_list":true,"show_in_search":false,"show_in_form":true,"component":"InputNumber","show_in_detail":true,"sortable":null,"sort_priority":null,"sort_order":null,"label":null,"required":null,"min_length":null,"max_length":null,"pattern":null,"pattern_message":null,"relation_target":null,"relation_display_field":null},{"field_name":"status","show_in_list":true,"show_in_search":true,"show_in_form":true,"component":"Select","show_in_detail":true,"sortable":null,"sort_priority":null,"sort_order":null,"label":null,"required":null,"min_length":null,"max_length":null,"pattern":null,"pattern_message":null,"relation_target":null,"relation_display_field":null},{"field_name":"cover","show_in_list":true,"show_in_search":false,"show_in_form":true,"component":"Upload","show_in_detail":true,"sortable":null,"sort_priority":null,"sort_order":null,"label":null,"required":null,"min_length":null,"max_length":null,"pattern":null,"pattern_message":null,"relation_target":null,"relation_display_field":null},{"field_name":"is_active","show_in_list":true,"show_in_search":false,"show_in_form":true,"component":"Switch","show_in_detail":true,"sortable":null,"sort_priority":null,"sort_order":null,"label":null,"required":false,"min_length":null,"max_length":null,"pattern":null,"pattern_message":null,"relation_target":null,"relation_display_field":null},{"field_name":"weight","show_in_list":true,"show_in_search":false,"show_in_form":true,"component":"InputNumber","show_in_detail":true,"sortable":null,"sort_priority":null,"sort_order":null,"label":null,"required":false,"min_length":null,"max_length":null,"pattern":null,"pattern_message":null,"relation_target":null,"relation_display_field":null},{"field_name":"view_count","show_in_list":true,"show_in_search":false,"show_in_form":true,"component":null,"show_in_detail":true,"sortable":null,"sort_priority":null,"sort_order":null,"label":null,"required":false,"min_length":null,"max_length":null,"pattern":null,"pattern_message":null,"relation_target":null,"relation_display_field":null},{"field_name":"created_at","show_in_list":true,"show_in_search":false,"show_in_form":false,"component":"DatePicker","show_in_detail":true,"sortable":null,"sort_priority":null,"sort_order":null,"label":null,"required":false,"min_length":null,"max_length":null,"pattern":null,"pattern_message":null,"relation_target":null,"relation_display_field":null},{"field_name":"updated_at","show_in_list":true,"show_in_search":false,"show_in_form":false,"component":"DatePicker","show_in_detail":true,"sortable":true,"sort_priority":1,"sort_order":null,"label":null,"required":false,"min_length":null,"max_length":null,"pattern":null,"pattern_message":null,"relation_target":null,"relation_display_field":null}]', '2026-05-16 20:21:05', '2026-05-20 03:13:52');
 INSERT INTO `sys_codegen_config` (`id`, `module_name`, `table_name`, `config_json`, `created_at`, `updated_at`) VALUES(7461403558273782784, 'test', 'test_article', '[{"field_name":"id","show_in_list":true,"show_in_search":false,"show_in_form":false,"component":null,"show_in_detail":true,"sortable":null,"sort_priority":null,"sort_order":null,"label":null,"required":true,"min_length":null,"max_length":null,"pattern":null,"pattern_message":null,"relation_target":null,"relation_display_field":null},{"field_name":"category_id","show_in_list":true,"show_in_search":true,"show_in_form":true,"component":"Select","show_in_detail":true,"sortable":null,"sort_priority":null,"sort_order":null,"label":null,"required":false,"min_length":null,"max_length":null,"pattern":null,"pattern_message":null,"relation_target":"TestCategory","relation_display_field":null},{"field_name":"title","show_in_list":true,"show_in_search":true,"show_in_form":true,"component":null,"show_in_detail":true,"sortable":null,"sort_priority":null,"sort_order":null,"label":null,"required":false,"min_length":null,"max_length":null,"pattern":null,"pattern_message":null,"relation_target":null,"relation_display_field":null},{"field_name":"content","show_in_list":true,"show_in_search":true,"show_in_form":true,"component":"InputTextarea","show_in_detail":true,"sortable":null,"sort_priority":null,"sort_order":null,"label":null,"required":false,"min_length":null,"max_length":null,"pattern":null,"pattern_message":null,"relation_target":null,"relation_display_field":null},{"field_name":"author","show_in_list":true,"show_in_search":true,"show_in_form":true,"component":null,"show_in_detail":true,"sortable":null,"sort_priority":null,"sort_order":null,"label":null,"required":false,"min_length":null,"max_length":null,"pattern":null,"pattern_message":null,"relation_target":null,"relation_display_field":null},{"field_name":"password","show_in_list":true,"show_in_search":false,"show_in_form":true,"component":"InputPassword","show_in_detail":true,"sortable":null,"sort_priority":null,"sort_order":null,"label":null,"required":false,"min_length":null,"max_length":null,"pattern":null,"pattern_message":null,"relation_target":null,"relation_display_field":null},{"field_name":"is_published","show_in_list":true,"show_in_search":false,"show_in_form":true,"component":"Switch","show_in_detail":true,"sortable":null,"sort_priority":null,"sort_order":null,"label":null,"required":false,"min_length":null,"max_length":null,"pattern":null,"pattern_message":null,"relation_target":null,"relation_display_field":null},{"field_name":"view_count","show_in_list":true,"show_in_search":false,"show_in_form":true,"component":null,"show_in_detail":true,"sortable":null,"sort_priority":null,"sort_order":null,"label":null,"required":false,"min_length":null,"max_length":null,"pattern":null,"pattern_message":null,"relation_target":null,"relation_display_field":null},{"field_name":"download_count","show_in_list":true,"show_in_search":false,"show_in_form":true,"component":"InputNumber","show_in_detail":true,"sortable":null,"sort_priority":null,"sort_order":null,"label":null,"required":false,"min_length":null,"max_length":null,"pattern":null,"pattern_message":null,"relation_target":null,"relation_display_field":null},{"field_name":"rating","show_in_list":true,"show_in_search":false,"show_in_form":true,"component":"InputNumber","show_in_detail":true,"sortable":null,"sort_priority":null,"sort_order":null,"label":null,"required":false,"min_length":null,"max_length":null,"pattern":null,"pattern_message":null,"relation_target":null,"relation_display_field":null},{"field_name":"cover","show_in_list":true,"show_in_search":false,"show_in_form":true,"component":"Upload","show_in_detail":true,"sortable":null,"sort_priority":null,"sort_order":null,"label":null,"required":false,"min_length":null,"max_length":null,"pattern":null,"pattern_message":null,"relation_target":null,"relation_display_field":null},{"field_name":"published_at","show_in_list":false,"show_in_search":false,"show_in_form":false,"component":"DatePicker","show_in_detail":true,"sortable":null,"sort_priority":null,"sort_order":null,"label":null,"required":false,"min_length":null,"max_length":null,"pattern":null,"pattern_message":null,"relation_target":null,"relation_display_field":null},{"field_name":"created_at","show_in_list":false,"show_in_search":false,"show_in_form":false,"component":"DatePicker","show_in_detail":true,"sortable":true,"sort_priority":2,"sort_order":"asc","label":null,"required":false,"min_length":null,"max_length":null,"pattern":null,"pattern_message":null,"relation_target":null,"relation_display_field":null},{"field_name":"updated_at","show_in_list":false,"show_in_search":false,"show_in_form":false,"component":"DatePicker","show_in_detail":true,"sortable":true,"sort_priority":4,"sort_order":"asc","label":null,"required":false,"min_length":null,"max_length":null,"pattern":null,"pattern_message":null,"relation_target":null,"relation_display_field":null}]', '2026-05-16 21:13:54', '2026-05-20 01:38:16');
 
-DROP TABLE IF EXISTS `sys_dept`;
 CREATE TABLE `sys_dept` (
   `dept_id` INTEGER NOT NULL PRIMARY KEY,
   `parent_id` INTEGER NOT NULL DEFAULT 0,
@@ -327,7 +269,6 @@ INSERT INTO `sys_dept` (`dept_id`, `parent_id`, `dept_name`, `lft`, `rgt`, `dept
 INSERT INTO `sys_dept` (`dept_id`, `parent_id`, `dept_name`, `lft`, `rgt`, `depth`, `dept_category`, `order`, `leader`, `phone`, `email`, `status`, `remark`, `created_at`, `updated_at`, `deleted_at`) VALUES(7223731922878468096, 100, '广州分公司', 22, 25, 2, NULL, 5, NULL, NULL, NULL, '0', NULL, NULL, NULL, NULL);
 INSERT INTO `sys_dept` (`dept_id`, `parent_id`, `dept_name`, `lft`, `rgt`, `depth`, `dept_category`, `order`, `leader`, `phone`, `email`, `status`, `remark`, `created_at`, `updated_at`, `deleted_at`) VALUES(7223732104475054080, 7223731922878468096, '小部门', 23, 24, 3, NULL, 3, NULL, NULL, NULL, '0', NULL, NULL, NULL, NULL);
 
-DROP TABLE IF EXISTS `sys_dict_data`;
 CREATE TABLE `sys_dict_data` (
   `dict_code` INTEGER NOT NULL PRIMARY KEY,
   `dict_sort` INTEGER NOT NULL DEFAULT 0,
@@ -367,12 +308,10 @@ INSERT INTO `sys_dict_data` (`dict_code`, `dict_sort`, `dict_label`, `dict_value
 INSERT INTO `sys_dict_data` (`dict_code`, `dict_sort`, `dict_label`, `dict_value`, `dict_type_id`, `created_at`, `updated_at`, `remark`) VALUES(30, 0, '密码认证', 'password', 11, '2024-07-03 01:17:33', NULL, '密码认证');
 INSERT INTO `sys_dict_data` (`dict_code`, `dict_sort`, `dict_label`, `dict_value`, `dict_type_id`, `created_at`, `updated_at`, `remark`) VALUES(31, 0, '短信认证', 'sms', 11, '2024-07-03 01:17:33', NULL, '短信认证');
 INSERT INTO `sys_dict_data` (`dict_code`, `dict_sort`, `dict_label`, `dict_value`, `dict_type_id`, `created_at`, `updated_at`, `remark`) VALUES(32, 0, '邮件认证', 'email', 11, '2024-07-03 01:17:33', NULL, '邮件认证');
-INSERT INTO `sys_dict_data` (`dict_code`, `dict_sort`, `dict_label`, `dict_value`, `dict_type_id`, `created_at`, `updated_at`, `remark`) VALUES(33, 0, '小程序认证', 'xcx', 11, '2024-07-03 01:17:33', NULL, '小程序认证');
 INSERT INTO `sys_dict_data` (`dict_code`, `dict_sort`, `dict_label`, `dict_value`, `dict_type_id`, `created_at`, `updated_at`, `remark`) VALUES(34, 0, '三方登录认证', 'social', 11, '2024-07-03 01:17:33', NULL, '三方登录认证');
 INSERT INTO `sys_dict_data` (`dict_code`, `dict_sort`, `dict_label`, `dict_value`, `dict_type_id`, `created_at`, `updated_at`, `remark`) VALUES(35, 0, 'PC', 'pc', 12, '2024-07-03 01:17:33', NULL, 'PC');
 INSERT INTO `sys_dict_data` (`dict_code`, `dict_sort`, `dict_label`, `dict_value`, `dict_type_id`, `created_at`, `updated_at`, `remark`) VALUES(36, 0, '安卓', 'android', 12, '2024-07-03 01:17:33', NULL, '安卓');
 INSERT INTO `sys_dict_data` (`dict_code`, `dict_sort`, `dict_label`, `dict_value`, `dict_type_id`, `created_at`, `updated_at`, `remark`) VALUES(37, 0, 'iOS', 'ios', 12, '2024-07-03 01:17:33', NULL, 'iOS');
-INSERT INTO `sys_dict_data` (`dict_code`, `dict_sort`, `dict_label`, `dict_value`, `dict_type_id`, `created_at`, `updated_at`, `remark`) VALUES(38, 0, '小程序', 'xcx', 12, '2024-07-03 01:17:33', NULL, '小程序');
 INSERT INTO `sys_dict_data` (`dict_code`, `dict_sort`, `dict_label`, `dict_value`, `dict_type_id`, `created_at`, `updated_at`, `remark`) VALUES(7229170738212769792, 1, '请求网址', 'geturl', 7229170480917385217, NULL, NULL, 'GET请求网址');
 INSERT INTO `sys_dict_data` (`dict_code`, `dict_sort`, `dict_label`, `dict_value`, `dict_type_id`, `created_at`, `updated_at`, `remark`) VALUES(7229171315483217920, 3, '发送邮件', 'sendemail', 7229170480917385217, NULL, NULL, '发送邮件');
 INSERT INTO `sys_dict_data` (`dict_code`, `dict_sort`, `dict_label`, `dict_value`, `dict_type_id`, `created_at`, `updated_at`, `remark`) VALUES(7230797167031619584, 1, '默认', 'default', 7230795611045498880, NULL, NULL, NULL);
@@ -383,7 +322,6 @@ INSERT INTO `sys_dict_data` (`dict_code`, `dict_sort`, `dict_label`, `dict_value
 INSERT INTO `sys_dict_data` (`dict_code`, `dict_sort`, `dict_label`, `dict_value`, `dict_type_id`, `created_at`, `updated_at`, `remark`) VALUES(7233442400423547904, 5, '数据库和文件', '3', 7233442155891430400, NULL, NULL, NULL);
 INSERT INTO `sys_dict_data` (`dict_code`, `dict_sort`, `dict_label`, `dict_value`, `dict_type_id`, `created_at`, `updated_at`, `remark`) VALUES(7235988025748919296, 3, '调用方法', 'invokefunction', 7229170480917385217, NULL, NULL, '调用方法');
 
-DROP TABLE IF EXISTS `sys_dict_type`;
 CREATE TABLE `sys_dict_type` (
   `dict_id` INTEGER NOT NULL PRIMARY KEY,
   `dict_name` TEXT NOT NULL,
@@ -410,7 +348,6 @@ INSERT INTO `sys_dict_type` (`dict_id`, `dict_name`, `dict_type`, `order`, `crea
 INSERT INTO `sys_dict_type` (`dict_id`, `dict_name`, `dict_type`, `order`, `created_at`, `updated_at`, `remark`) VALUES(7233442155891430400, '日志记录', 'sys_logcache', 2, '2024-08-25 19:56:41', '2024-08-25 20:46:41', '日志记录');
 INSERT INTO `sys_dict_type` (`dict_id`, `dict_name`, `dict_type`, `order`, `created_at`, `updated_at`, `remark`) VALUES(7235877375018177536, '数据权限', 'sys_data_scope', 4, '2024-09-01 13:13:22', '2024-09-01 13:13:22', '数据权限');
 
-DROP TABLE IF EXISTS `sys_job`;
 CREATE TABLE `sys_job` (
   `created_at` TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -431,7 +368,6 @@ INSERT INTO `sys_job` (`created_at`, `updated_at`, `job_id`, `task_type`, `task_
 INSERT INTO `sys_job` (`created_at`, `updated_at`, `job_id`, `task_type`, `task_count`, `run_count`, `job_name`, `job_params`, `job_group`, `cron_expression`, `status`, `remark`) VALUES('2024-08-16 00:34:21', '2024-08-29 22:01:44', 7227378358836924417, 'geturl', 0, 3479, '请求QQ', 'https://www.qq.com/', 'default', '0/30 * * * * ?', '1', '99');
 INSERT INTO `sys_job` (`created_at`, `updated_at`, `job_id`, `task_type`, `task_count`, `run_count`, `job_name`, `job_params`, `job_group`, `cron_expression`, `status`, `remark`) VALUES('2024-09-01 12:35:38', '2024-09-01 22:24:37', 7235988676738454528, 'invokefunction', 0, 13, '清理过期的Token', '{"callfun":"clearuserinfo"}', 'default', '* * 2 * * ?', '1', '晚上两点执行清理过期的Token');
 
-DROP TABLE IF EXISTS `sys_job_log`;
 CREATE TABLE `sys_job_log` (
   `created_at` TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `id` INTEGER NOT NULL PRIMARY KEY,
@@ -443,7 +379,6 @@ CREATE TABLE `sys_job_log` (
   UNIQUE (`id`)
 );
 
-DROP TABLE IF EXISTS `sys_login_info`;
 CREATE TABLE `sys_login_info` (
   `info_id` INTEGER NOT NULL PRIMARY KEY,
   `uid` INTEGER NOT NULL,
@@ -463,7 +398,6 @@ CREATE INDEX `idx_sys_login_info_idx_sys_logininfor_lt` ON `sys_login_info` (`lo
 
 CREATE INDEX `idx_sys_login_info_idx_sys_logininfor_s` ON `sys_login_info` (`status`);
 
-DROP TABLE IF EXISTS `sys_mail_log`;
 CREATE TABLE `sys_mail_log` (
   `id` INTEGER NOT NULL PRIMARY KEY,
   `recipient` TEXT NOT NULL,
@@ -486,7 +420,6 @@ INSERT INTO `sys_mail_log` (`id`, `recipient`, `subject`, `content_text`, `conte
 INSERT INTO `sys_mail_log` (`id`, `recipient`, `subject`, `content_text`, `content_html`, `from_addr`, `reply_to`, `status`, `error_message`, `mail_type`, `created_by`, `created_at`, `updated_at`) VALUES(7467797633671533568, '761907552@qq.com', 'boy', 'boy d', 'boydd', NULL, '948547440@qq.com', 'success', NULL, 'plain', 1, '2026-06-03 04:41:40', NULL);
 INSERT INTO `sys_mail_log` (`id`, `recipient`, `subject`, `content_text`, `content_html`, `from_addr`, `reply_to`, `status`, `error_message`, `mail_type`, `created_by`, `created_at`, `updated_at`) VALUES(7467808818831725568, '761907552@qq.com', '你是谁啊', '你是谁啊', '你是谁啊', '激活ing', NULL, 'success', NULL, 'plain', 1, '2026-06-03 05:26:07', NULL);
 
-DROP TABLE IF EXISTS `sys_mail_template`;
 CREATE TABLE `sys_mail_template` (
   `id` INTEGER NOT NULL PRIMARY KEY,
   `name` TEXT NOT NULL,
@@ -518,7 +451,6 @@ INSERT INTO `sys_mail_template` (`id`, `name`, `code`, `subject`, `text_content`
 
 </html>', NULL, 1, '2026-06-04 17:28:52', '2026-06-04 17:28:52');
 
-DROP TABLE IF EXISTS `sys_menu`;
 CREATE TABLE `sys_menu` (
   `id` INTEGER NOT NULL PRIMARY KEY,
   `name` TEXT,
@@ -574,16 +506,8 @@ INSERT INTO `sys_menu` (`id`, `name`, `title`, `i18nkey`, `pid`, `order`, `path`
 INSERT INTO `sys_menu` (`id`, `name`, `title`, `i18nkey`, `pid`, `order`, `path`, `component`, `redirect`, `href`, `no_cache`, `menu_type`, `hidden`, `active_menu`, `always_show`, `breadcrumb`, `affix`, `no_tags_view`, `can_to`, `status`, `perms`, `icon`, `created_at`, `updated_at`, `remark`, `deleted_at`) VALUES(7461092495128957952, NULL, '代码生成', NULL, 7461092148004164608, 1, 'tools/CodeGen', 'views/Tool/CodeGen/CodeGen', NULL, '', '0', 'C', '0', '0', '0', '0', '0', '0', '0', '0', NULL, NULL, '2026-05-16 00:37:51', '2026-05-16 00:38:09', NULL, NULL);
 INSERT INTO `sys_menu` (`id`, `name`, `title`, `i18nkey`, `pid`, `order`, `path`, `component`, `redirect`, `href`, `no_cache`, `menu_type`, `hidden`, `active_menu`, `always_show`, `breadcrumb`, `affix`, `no_tags_view`, `can_to`, `status`, `perms`, `icon`, `created_at`, `updated_at`, `remark`, `deleted_at`) VALUES(7461476724811666432, NULL, '测试分类', NULL, 7402695499167208448, 5, 'test/TestCategory', 'views/Test/TestCategory/TestCategory', NULL, '', '0', 'C', '0', '0', '0', '0', '0', '0', '0', '0', NULL, 'vi-tdesign:certificate-1', '2026-05-17 02:04:39', '2026-05-17 02:05:07', NULL, NULL);
 INSERT INTO `sys_menu` (`id`, `name`, `title`, `i18nkey`, `pid`, `order`, `path`, `component`, `redirect`, `href`, `no_cache`, `menu_type`, `hidden`, `active_menu`, `always_show`, `breadcrumb`, `affix`, `no_tags_view`, `can_to`, `status`, `perms`, `icon`, `created_at`, `updated_at`, `remark`, `deleted_at`) VALUES(7462558764051108864, NULL, '测试文章', NULL, 7402695499167208448, 10, 'test/TestArticle', 'views/Test/TestArticle/TestArticle', NULL, '', '0', 'C', '0', '0', '0', '0', '0', '0', '0', '0', NULL, 'vi-tdesign:article', '2026-05-20 01:44:17', '2026-05-20 01:44:17', NULL, NULL);
-INSERT INTO `sys_menu` (`id`, `name`, `title`, `i18nkey`, `pid`, `order`, `path`, `component`, `redirect`, `href`, `no_cache`, `menu_type`, `hidden`, `active_menu`, `always_show`, `breadcrumb`, `affix`, `no_tags_view`, `can_to`, `status`, `perms`, `icon`, `created_at`, `updated_at`, `remark`, `deleted_at`) VALUES(7467279900517241856, NULL, '微信', NULL, 0, 6, '/wechat', '#', NULL, '', '0', 'M', '0', '0', '0', '0', '0', '0', '0', '0', NULL, 'vi-tdesign:logo-wechat-stroke', '2026-06-02 02:24:24', '2026-06-02 02:24:36', NULL, NULL);
-INSERT INTO `sys_menu` (`id`, `name`, `title`, `i18nkey`, `pid`, `order`, `path`, `component`, `redirect`, `href`, `no_cache`, `menu_type`, `hidden`, `active_menu`, `always_show`, `breadcrumb`, `affix`, `no_tags_view`, `can_to`, `status`, `perms`, `icon`, `created_at`, `updated_at`, `remark`, `deleted_at`) VALUES(7467280164657730560, NULL, '公众号', NULL, 7467279900517241856, 1, 'wechat/wechataccounts', 'views/wechat/wechataccounts/wxaccounts', NULL, '', '0', 'C', '0', '0', '0', '0', '0', '0', '0', '0', NULL, 'vi-tdesign:chat-message', '2026-06-02 02:25:27', '2026-06-02 02:26:15', NULL, NULL);
-INSERT INTO `sys_menu` (`id`, `name`, `title`, `i18nkey`, `pid`, `order`, `path`, `component`, `redirect`, `href`, `no_cache`, `menu_type`, `hidden`, `active_menu`, `always_show`, `breadcrumb`, `affix`, `no_tags_view`, `can_to`, `status`, `perms`, `icon`, `created_at`, `updated_at`, `remark`, `deleted_at`) VALUES(7467286094099158016, NULL, '微信用户', NULL, 7467279900517241856, 5, 'wechat/wxusers', 'views/wechat/wxusers/wxusers', NULL, '', '0', 'C', '0', '0', '0', '0', '0', '0', '0', '0', NULL, 'vi-tdesign:usergroup-add', '2026-06-02 02:49:00', '2026-06-05 01:57:36', NULL, NULL);
-INSERT INTO `sys_menu` (`id`, `name`, `title`, `i18nkey`, `pid`, `order`, `path`, `component`, `redirect`, `href`, `no_cache`, `menu_type`, `hidden`, `active_menu`, `always_show`, `breadcrumb`, `affix`, `no_tags_view`, `can_to`, `status`, `perms`, `icon`, `created_at`, `updated_at`, `remark`, `deleted_at`) VALUES(7467286364820509696, NULL, '微信消息', NULL, 7467279900517241856, 7, 'wechat/wxmessages', 'views/wechat/wxmessages/wxmessages', NULL, '', '0', 'C', '0', '0', '0', '0', '0', '0', '0', '0', NULL, 'vi-ant-design:message-outlined', '2026-06-02 02:50:05', '2026-06-02 02:50:27', NULL, NULL);
-INSERT INTO `sys_menu` (`id`, `name`, `title`, `i18nkey`, `pid`, `order`, `path`, `component`, `redirect`, `href`, `no_cache`, `menu_type`, `hidden`, `active_menu`, `always_show`, `breadcrumb`, `affix`, `no_tags_view`, `can_to`, `status`, `perms`, `icon`, `created_at`, `updated_at`, `remark`, `deleted_at`) VALUES(7467288062007874560, NULL, '微信菜单', NULL, 7467279900517241856, 3, 'wechat/wxmenus', 'views/wechat/wxmenus/wxmenus', NULL, '', '0', 'C', '0', '0', '0', '0', '0', '0', '0', '0', NULL, 'vi-ant-design:menu-outlined', '2026-06-02 02:56:49', '2026-06-05 01:57:51', NULL, NULL);
-INSERT INTO `sys_menu` (`id`, `name`, `title`, `i18nkey`, `pid`, `order`, `path`, `component`, `redirect`, `href`, `no_cache`, `menu_type`, `hidden`, `active_menu`, `always_show`, `breadcrumb`, `affix`, `no_tags_view`, `can_to`, `status`, `perms`, `icon`, `created_at`, `updated_at`, `remark`, `deleted_at`) VALUES(7467447239728600064, NULL, '自动回复', NULL, 7467279900517241856, 4, 'wechat/wxautoreplies', 'views/wechat/wxautoreplies/wxautoreplies', NULL, '', '0', 'C', '0', '0', '0', '0', '0', '0', '0', '0', NULL, 'vi-ant-design:message-twotone', '2026-06-02 13:29:20', '2026-06-05 01:57:44', NULL, NULL);
-INSERT INTO `sys_menu` (`id`, `name`, `title`, `i18nkey`, `pid`, `order`, `path`, `component`, `redirect`, `href`, `no_cache`, `menu_type`, `hidden`, `active_menu`, `always_show`, `breadcrumb`, `affix`, `no_tags_view`, `can_to`, `status`, `perms`, `icon`, `created_at`, `updated_at`, `remark`, `deleted_at`) VALUES(7467568513482134528, NULL, '素材管理', NULL, 7467279900517241856, 15, 'wechat/wxmaterials', 'views/wechat/wxmaterials/wxmaterials', NULL, '', '0', 'C', '0', '0', '0', '0', '0', '0', '0', '0', NULL, 'vi-tdesign:animation', '2026-06-02 21:31:14', '2026-06-02 21:31:30', NULL, NULL);
 INSERT INTO `sys_menu` (`id`, `name`, `title`, `i18nkey`, `pid`, `order`, `path`, `component`, `redirect`, `href`, `no_cache`, `menu_type`, `hidden`, `active_menu`, `always_show`, `breadcrumb`, `affix`, `no_tags_view`, `can_to`, `status`, `perms`, `icon`, `created_at`, `updated_at`, `remark`, `deleted_at`) VALUES(7467597219751695360, NULL, '邮件模板', NULL, 7224471859710005249, 1, 'monitor/Email', 'views/Monitor/Email/Email', NULL, '', '0', 'C', '0', '0', '0', '0', '0', '0', '0', '0', NULL, 'vi-ep:chat-line-round', '2026-06-02 23:25:18', '2026-06-02 23:26:12', NULL, NULL);
 
-DROP TABLE IF EXISTS `sys_notice`;
 CREATE TABLE `sys_notice` (
   `notice_id` INTEGER NOT NULL PRIMARY KEY,
   `notice_title` TEXT NOT NULL,
@@ -601,7 +525,6 @@ CREATE TABLE `sys_notice` (
 INSERT INTO `sys_notice` (`notice_id`, `notice_title`, `notice_type`, `notice_content`, `status`, `create_dept`, `create_by`, `created_at`, `update_by`, `updated_at`, `remark`) VALUES(1, '温馨提醒：2018-07-01 新版本发布啦', '2', X'E696B0E78988E69CACE58685E5AEB9', '0', 103, 1, '2024-07-03 01:17:33', NULL, NULL, '管理员');
 INSERT INTO `sys_notice` (`notice_id`, `notice_title`, `notice_type`, `notice_content`, `status`, `create_dept`, `create_by`, `created_at`, `update_by`, `updated_at`, `remark`) VALUES(2, '维护通知：2018-07-01 系统凌晨维护', '1', X'E7BBB4E68AA4E58685E5AEB9', '0', 103, 1, '2024-07-03 01:17:33', NULL, NULL, '管理员');
 
-DROP TABLE IF EXISTS `sys_oper_log`;
 CREATE TABLE `sys_oper_log` (
   `oper_id` INTEGER NOT NULL PRIMARY KEY,
   `api_name` TEXT DEFAULT '',
@@ -623,7 +546,6 @@ CREATE INDEX `idx_sys_oper_log_idx_sys_oper_log_ot` ON `sys_oper_log` (`oper_tim
 
 CREATE INDEX `idx_sys_oper_log_idx_sys_oper_log_s` ON `sys_oper_log` (`status`);
 
-DROP TABLE IF EXISTS `sys_post`;
 CREATE TABLE `sys_post` (
   `post_id` INTEGER NOT NULL PRIMARY KEY,
   `dept_id` INTEGER NOT NULL,
@@ -643,7 +565,6 @@ INSERT INTO `sys_post` (`post_id`, `dept_id`, `post_code`, `post_category`, `pos
 INSERT INTO `sys_post` (`post_id`, `dept_id`, `post_code`, `post_category`, `post_name`, `post_sort`, `status`, `create_dept`, `created_at`, `updated_at`, `remark`) VALUES(3, 100, 'hr', NULL, '人力资源', 3, '0', 103, '2024-07-03 01:17:32', NULL, '');
 INSERT INTO `sys_post` (`post_id`, `dept_id`, `post_code`, `post_category`, `post_name`, `post_sort`, `status`, `create_dept`, `created_at`, `updated_at`, `remark`) VALUES(4, 100, 'user', NULL, '普通员工', 4, '0', 103, '2024-07-03 01:17:32', NULL, '');
 
-DROP TABLE IF EXISTS `sys_role`;
 CREATE TABLE `sys_role` (
   `role_id` INTEGER NOT NULL PRIMARY KEY,
   `role_name` TEXT NOT NULL,
@@ -664,7 +585,6 @@ INSERT INTO `sys_role` (`role_id`, `role_name`, `role_key`, `order`, `data_scope
 INSERT INTO `sys_role` (`role_id`, `role_name`, `role_key`, `order`, `data_scope`, `status`, `create_dept`, `remark`, `created_at`, `updated_at`, `deleted_at`) VALUES(7222985345490620417, '自定义数据权限', 'self', 7, '2', '0', NULL, '自定义数据权限', NULL, NULL, NULL);
 INSERT INTO `sys_role` (`role_id`, `role_name`, `role_key`, `order`, `data_scope`, `status`, `create_dept`, `remark`, `created_at`, `updated_at`, `deleted_at`) VALUES(7403403929607640064, '本部门权限', 'Dept', 5, '3', '0', NULL, '本部门数据', NULL, NULL, NULL);
 
-DROP TABLE IF EXISTS `sys_role_api`;
 CREATE TABLE `sys_role_api` (
   `id` INTEGER NOT NULL PRIMARY KEY,
   `role_id` INTEGER NOT NULL,
@@ -757,36 +677,15 @@ INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715257023403008, 7222985345490620417, 7385368752226735104, '/test/test_api/list', 'Get', '获取列表', 80);
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715257073734656, 7222985345490620417, 7385368752235123712, '/test/test_api/del', 'Delete', '删除TestApi', 81);
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715257119872000, 7222985345490620417, 7401293722618336256, '/test/test_api/db_read_write_test', 'Put', 'db_read_write_test', 82);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715257174397952, 7222985345490620417, 7348333842530210816, '/wechat/wxaccounts/del', 'Delete', '删除WxAccounts', 83);
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715257212146688, 7222985345490620417, 7385368752239318016, '/test/test_api/add', 'Post', '添加TestApi', 84);
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715257262478336, 7222985345490620417, 7401293722630919168, '/test/test_api/db_name_test', 'Put', 'db_name_test', 85);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715257308615680, 7222985345490620417, 7348333842559570944, '/wechat/wxaccounts/edit', 'Put', '编辑WxAccounts', 86);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715257354753024, 7222985345490620417, 7348333842567959552, '/wechat/wxaccounts/list', 'Get', '获取WxAccounts列表', 87);
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715257400890368, 7222985345490620417, 7385368752243512320, '/test/test_api/edit', 'Put', '编辑TestApi', 88);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715257451222016, 7222985345490620417, 7348333842572153856, '/wechat/wxaccounts/add', 'Post', '添加WxAccounts', 89);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715257497359360, 7222985345490620417, 7348333842584736768, '/wechat/wxautoreplies/add', 'Post', '添加WxAutoReplies', 90);
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715257547691008, 7222985345490620417, 7401293722647696384, '/test/test_api/db_index_test', 'Put', 'db_index_test', 91);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715257589634048, 7222985345490620417, 7348333842609902592, '/wechat/wxautoreplies/del', 'Delete', '删除WxAutoReplies', 92);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715257644160000, 7222985345490620417, 7348333842635068416, '/wechat/wxautoreplies/list', 'Get', '获取WxAutoReplies列表', 93);
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715257698685952, 7222985345490620417, 7401293722651890688, '/test/test_api/db_auto_test', 'Put', 'db_auto_test', 94);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715257749017600, 7222985345490620417, 7348333843008361472, '/wechat/wxautoreplies/edit', 'Put', '编辑WxAutoReplies', 95);
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715257790960640, 7222985345490620417, 7402694868939478016, '/test/test_data_scope/del', 'Delete', 'Delete', 96);
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715257832903680, 7222985345490620417, 7402694868947866624, '/test/test_data_scope/list', 'Get', 'list', 97);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715257883235328, 7222985345490620417, 7348333843016750080, '/wechat/wxmenus/list', 'Get', '获取WxMenus列表', 98);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715257929372672, 7222985345490620417, 7348333843071276032, '/wechat/wxmenus/del', 'Delete', '删除WxMenus', 99);
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715257975510016, 7222985345490620417, 7402694868947866625, '/test/test_data_scope/add', 'Post', 'add', 100);
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715258034230272, 7222985345490620417, 7402694868952060928, '/test/test_data_scope/edit', 'Put', 'edit', 101);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715258088756224, 7222985345490620417, 7348333843075470336, '/wechat/wxmenus/pull_menu', 'Get', '创建自定义菜单', 102);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715258134893568, 7222985345490620417, 7348333843092247552, '/wechat/wxmenus/add', 'Post', '添加WxMenus', 103);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715258185225216, 7222985345490620417, 7348333843100636160, '/wechat/wxmenus/edit', 'Put', '编辑WxMenus', 104);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715258231362560, 7222985345490620417, 7348333843104830464, '/wechat/wxmessages/list', 'Get', '获取WxMessages列表', 105);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715258281694208, 7222985345490620417, 7348333843125801984, '/wechat/wxmessages/edit', 'Put', '编辑WxMessages', 106);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715258332025856, 7222985345490620417, 7348333843138384896, '/wechat/wxmessages/del', 'Delete', '删除WxMessages', 107);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715258403329024, 7222985345490620417, 7348333843150967808, '/wechat/wxmessages/add', 'Post', '添加WxMessages', 108);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715258453660672, 7222985345490620417, 7348333843159356416, '/wechat/wxusers/add', 'Post', '添加WxUsers', 109);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715258495603712, 7222985345490620417, 7348333843167745024, '/wechat/wxusers/edit', 'Put', '编辑WxUsers', 110);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715258545935360, 7222985345490620417, 7348333843180327936, '/wechat/wxusers/del', 'Delete', '删除WxUsers', 111);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715258587878400, 7222985345490620417, 7348333843184522240, '/wechat/wxusers/list', 'Get', '获取WxUsers列表', 112);
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715541250413568, 4, 7232752187397280768, '/sys/job/add', 'Post', '添加定时任务', 1);
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715541346882560, 4, 7232752187535692800, '/sys/job/validate_cron', 'Post', '验证cron表达式', 2);
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715541397214208, 4, 7232752187606995968, '/sys/job/list', 'Get', '获取定时任务列表', 3);
@@ -869,36 +768,15 @@ INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715545323082752, 4, 7385368752226735104, '/test/test_api/list', 'Get', '获取列表', 80);
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715545373414400, 4, 7385368752235123712, '/test/test_api/del', 'Delete', '删除TestApi', 81);
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715545444717568, 4, 7401293722618336256, '/test/test_api/db_read_write_test', 'Put', 'db_read_write_test', 82);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715545495049216, 4, 7348333842530210816, '/wechat/wxaccounts/del', 'Delete', '删除WxAccounts', 83);
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715545549575168, 4, 7385368752239318016, '/test/test_api/add', 'Post', '添加TestApi', 84);
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715545599906816, 4, 7401293722630919168, '/test/test_api/db_name_test', 'Put', 'db_name_test', 85);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715545650238464, 4, 7348333842559570944, '/wechat/wxaccounts/edit', 'Put', '编辑WxAccounts', 86);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715545704764416, 4, 7348333842567959552, '/wechat/wxaccounts/list', 'Get', '获取WxAccounts列表', 87);
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715545755096064, 4, 7385368752243512320, '/test/test_api/edit', 'Put', '编辑TestApi', 88);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715545801233408, 4, 7348333842572153856, '/wechat/wxaccounts/add', 'Post', '添加WxAccounts', 89);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715545847370752, 4, 7348333842584736768, '/wechat/wxautoreplies/add', 'Post', '添加WxAutoReplies', 90);
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715545893508096, 4, 7401293722647696384, '/test/test_api/db_index_test', 'Put', 'db_index_test', 91);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715545939645440, 4, 7348333842609902592, '/wechat/wxautoreplies/del', 'Delete', '删除WxAutoReplies', 92);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715545989977088, 4, 7348333842635068416, '/wechat/wxautoreplies/list', 'Get', '获取WxAutoReplies列表', 93);
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715546031920128, 4, 7401293722651890688, '/test/test_api/db_auto_test', 'Put', 'db_auto_test', 94);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715546086446080, 4, 7348333843008361472, '/wechat/wxautoreplies/edit', 'Put', '编辑WxAutoReplies', 95);
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715546136777728, 4, 7402694868939478016, '/test/test_data_scope/del', 'Delete', 'Delete', 96);
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715546182915072, 4, 7402694868947866624, '/test/test_data_scope/list', 'Get', 'list', 97);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715546233246720, 4, 7348333843016750080, '/wechat/wxmenus/list', 'Get', '获取WxMenus列表', 98);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715546283578368, 4, 7348333843071276032, '/wechat/wxmenus/del', 'Delete', '删除WxMenus', 99);
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715546329715712, 4, 7402694868947866625, '/test/test_data_scope/add', 'Post', 'add', 100);
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715546384241664, 4, 7402694868952060928, '/test/test_data_scope/edit', 'Put', 'edit', 101);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715546426184704, 4, 7348333843075470336, '/wechat/wxmenus/pull_menu', 'Get', '创建自定义菜单', 102);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715546484904960, 4, 7348333843092247552, '/wechat/wxmenus/add', 'Post', '添加WxMenus', 103);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715546535236608, 4, 7348333843100636160, '/wechat/wxmenus/edit', 'Put', '编辑WxMenus', 104);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715546585568256, 4, 7348333843104830464, '/wechat/wxmessages/list', 'Get', '获取WxMessages列表', 105);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715546635899904, 4, 7348333843125801984, '/wechat/wxmessages/edit', 'Put', '编辑WxMessages', 106);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715546690425856, 4, 7348333843138384896, '/wechat/wxmessages/del', 'Delete', '删除WxMessages', 107);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715546740757504, 4, 7348333843150967808, '/wechat/wxmessages/add', 'Post', '添加WxMessages', 108);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715546791089152, 4, 7348333843159356416, '/wechat/wxusers/add', 'Post', '添加WxUsers', 109);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715546841420800, 4, 7348333843167745024, '/wechat/wxusers/edit', 'Put', '编辑WxUsers', 110);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715546900141056, 4, 7348333843180327936, '/wechat/wxusers/del', 'Delete', '删除WxUsers', 111);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402715546954667008, 4, 7348333843184522240, '/wechat/wxusers/list', 'Get', '获取WxUsers列表', 112);
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402728415402300416, 3, 7232752187397280768, '/sys/job/add', 'Post', '添加定时任务', 1);
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402728415490380800, 3, 7232752187535692800, '/sys/job/validate_cron', 'Post', '验证cron表达式', 2);
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402728415574266880, 3, 7232752187606995968, '/sys/job/list', 'Get', '获取定时任务列表', 3);
@@ -981,36 +859,15 @@ INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402728419584021504, 3, 7385368752226735104, '/test/test_api/list', 'Get', '获取列表', 80);
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402728419638547456, 3, 7385368752235123712, '/test/test_api/del', 'Delete', '删除TestApi', 81);
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402728419688879104, 3, 7401293722618336256, '/test/test_api/db_read_write_test', 'Put', 'db_read_write_test', 82);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402728419751793664, 3, 7348333842530210816, '/wechat/wxaccounts/del', 'Delete', '删除WxAccounts', 83);
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402728419818902528, 3, 7385368752239318016, '/test/test_api/add', 'Post', '添加TestApi', 84);
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402728419873428480, 3, 7401293722630919168, '/test/test_api/db_name_test', 'Put', 'db_name_test', 85);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402728419940537344, 3, 7348333842559570944, '/wechat/wxaccounts/edit', 'Put', '编辑WxAccounts', 86);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402728419999257600, 3, 7348333842567959552, '/wechat/wxaccounts/list', 'Get', '获取WxAccounts列表', 87);
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402728420053783552, 3, 7385368752243512320, '/test/test_api/edit', 'Put', '编辑TestApi', 88);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402728420099920896, 3, 7348333842572153856, '/wechat/wxaccounts/add', 'Post', '添加WxAccounts', 89);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402728420150252544, 3, 7348333842584736768, '/wechat/wxautoreplies/add', 'Post', '添加WxAutoReplies', 90);
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402728420192195584, 3, 7401293722647696384, '/test/test_api/db_index_test', 'Put', 'db_index_test', 91);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402728420242527232, 3, 7348333842609902592, '/wechat/wxautoreplies/del', 'Delete', '删除WxAutoReplies', 92);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402728420292858880, 3, 7348333842635068416, '/wechat/wxautoreplies/list', 'Get', '获取WxAutoReplies列表', 93);
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402728420351579136, 3, 7401293722651890688, '/test/test_api/db_auto_test', 'Put', 'db_auto_test', 94);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402728420406105088, 3, 7348333843008361472, '/wechat/wxautoreplies/edit', 'Put', '编辑WxAutoReplies', 95);
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402728420460631040, 3, 7402694868939478016, '/test/test_data_scope/del', 'Delete', 'Delete', 96);
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402728420506768384, 3, 7402694868947866624, '/test/test_data_scope/list', 'Get', 'list', 97);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402728420548711424, 3, 7348333843016750080, '/wechat/wxmenus/list', 'Get', '获取WxMenus列表', 98);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402728420624208896, 3, 7348333843071276032, '/wechat/wxmenus/del', 'Delete', '删除WxMenus', 99);
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402728420682929152, 3, 7402694868947866625, '/test/test_data_scope/add', 'Post', 'add', 100);
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402728420733260800, 3, 7402694868952060928, '/test/test_data_scope/edit', 'Put', 'edit', 101);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402728420796175360, 3, 7348333843075470336, '/wechat/wxmenus/pull_menu', 'Get', '创建自定义菜单', 102);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402728420854895616, 3, 7348333843092247552, '/wechat/wxmenus/add', 'Post', '添加WxMenus', 103);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402728420909421568, 3, 7348333843100636160, '/wechat/wxmenus/edit', 'Put', '编辑WxMenus', 104);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402728420959753216, 3, 7348333843104830464, '/wechat/wxmessages/list', 'Get', '获取WxMessages列表', 105);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402728421018473472, 3, 7348333843125801984, '/wechat/wxmessages/edit', 'Put', '编辑WxMessages', 106);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402728421072999424, 3, 7348333843138384896, '/wechat/wxmessages/del', 'Delete', '删除WxMessages', 107);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402728421127525376, 3, 7348333843150967808, '/wechat/wxmessages/add', 'Post', '添加WxMessages', 108);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402728421194634240, 3, 7348333843159356416, '/wechat/wxusers/add', 'Post', '添加WxUsers', 109);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402728421249160192, 3, 7348333843167745024, '/wechat/wxusers/edit', 'Put', '编辑WxUsers', 110);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402728421303686144, 3, 7348333843180327936, '/wechat/wxusers/del', 'Delete', '删除WxUsers', 111);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7402728421358212096, 3, 7348333843184522240, '/wechat/wxusers/list', 'Get', '获取WxUsers列表', 112);
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7403405998959793152, 1, 7232752187397280768, '/sys/job/add', 'Post', '添加定时任务', 1);
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7403405999001736192, 1, 7232752187535692800, '/sys/job/validate_cron', 'Post', '验证cron表达式', 2);
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7403405999039484928, 1, 7232752187606995968, '/sys/job/list', 'Get', '获取定时任务列表', 3);
@@ -1093,38 +950,16 @@ INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7403406001434432512, 1, 7385368752226735104, '/test/test_api/list', 'Get', '获取列表', 80);
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7403406001463792640, 1, 7385368752235123712, '/test/test_api/del', 'Delete', '删除TestApi', 81);
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7403406001493152768, 1, 7401293722618336256, '/test/test_api/db_read_write_test', 'Put', 'db_read_write_test', 82);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7403406001522512896, 1, 7348333842530210816, '/wechat/wxaccounts/del', 'Delete', '删除WxAccounts', 83);
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7403406001560261632, 1, 7385368752239318016, '/test/test_api/add', 'Post', '添加TestApi', 84);
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7403406001589621760, 1, 7401293722630919168, '/test/test_api/db_name_test', 'Put', 'db_name_test', 85);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7403406001623176192, 1, 7348333842559570944, '/wechat/wxaccounts/edit', 'Put', '编辑WxAccounts', 86);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7403406001652536320, 1, 7348333842567959552, '/wechat/wxaccounts/list', 'Get', '获取WxAccounts列表', 87);
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7403406001681896448, 1, 7385368752243512320, '/test/test_api/edit', 'Put', '编辑TestApi', 88);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7403406001711256576, 1, 7348333842572153856, '/wechat/wxaccounts/add', 'Post', '添加WxAccounts', 89);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7403406001740616704, 1, 7348333842584736768, '/wechat/wxautoreplies/add', 'Post', '添加WxAutoReplies', 90);
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7403406001769976832, 1, 7401293722647696384, '/test/test_api/db_index_test', 'Put', 'db_index_test', 91);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7403406001795142656, 1, 7348333842609902592, '/wechat/wxautoreplies/del', 'Delete', '删除WxAutoReplies', 92);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7403406001858057216, 1, 7348333842635068416, '/wechat/wxautoreplies/list', 'Get', '获取WxAutoReplies列表', 93);
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7403406001887417344, 1, 7401293722651890688, '/test/test_api/db_auto_test', 'Put', 'db_auto_test', 94);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7403406001912583168, 1, 7348333843008361472, '/wechat/wxautoreplies/edit', 'Put', '编辑WxAutoReplies', 95);
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7403406001937748992, 1, 7402694868939478016, '/test/test_data_scope/del', 'Delete', 'Delete', 96);
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7403406001971303424, 1, 7402694868947866624, '/test/test_data_scope/list', 'Get', 'list', 97);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7403406002004857856, 1, 7348333843016750080, '/wechat/wxmenus/list', 'Get', '获取WxMenus列表', 98);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7403406002042606592, 1, 7348333843071276032, '/wechat/wxmenus/del', 'Delete', '删除WxMenus', 99);
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7403406002071966720, 1, 7402694868947866625, '/test/test_data_scope/add', 'Post', 'add', 100);
 INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7403406002113909760, 1, 7402694868952060928, '/test/test_data_scope/edit', 'Put', 'edit', 101);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7403406002139075584, 1, 7348333843075470336, '/wechat/wxmenus/pull_menu', 'Get', '创建自定义菜单', 102);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7403406002168435712, 1, 7348333843092247552, '/wechat/wxmenus/add', 'Post', '添加WxMenus', 103);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7403406002197795840, 1, 7348333843100636160, '/wechat/wxmenus/edit', 'Put', '编辑WxMenus', 104);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7403406002227155968, 1, 7348333843104830464, '/wechat/wxmessages/list', 'Get', '获取WxMessages列表', 105);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7403406002252321792, 1, 7348333843125801984, '/wechat/wxmessages/edit', 'Put', '编辑WxMessages', 106);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7403406002285876224, 1, 7348333843138384896, '/wechat/wxmessages/del', 'Delete', '删除WxMessages', 107);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7403406002319430656, 1, 7348333843150967808, '/wechat/wxmessages/add', 'Post', '添加WxMessages', 108);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7403406002348790784, 1, 7348333843159356416, '/wechat/wxusers/add', 'Post', '添加WxUsers', 109);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7403406002378150912, 1, 7348333843167745024, '/wechat/wxusers/edit', 'Put', '编辑WxUsers', 110);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7403406002411705344, 1, 7348333843180327936, '/wechat/wxusers/del', 'Delete', '删除WxUsers', 111);
-INSERT INTO `sys_role_api` (`id`, `role_id`, `api_id`, `api`, `method`, `apiname`, `sort`) VALUES(7403406002441065472, 1, 7348333843184522240, '/wechat/wxusers/list', 'Get', '获取WxUsers列表', 112);
 
-DROP TABLE IF EXISTS `sys_role_dept`;
 CREATE TABLE `sys_role_dept` (
   `role_id` INTEGER NOT NULL,
   `dept_id` INTEGER NOT NULL,
@@ -1137,7 +972,6 @@ INSERT INTO `sys_role_dept` (`role_id`, `dept_id`) VALUES(7222985345490620417, 1
 INSERT INTO `sys_role_dept` (`role_id`, `dept_id`) VALUES(7222985345490620417, 103);
 INSERT INTO `sys_role_dept` (`role_id`, `dept_id`) VALUES(7222985345490620417, 104);
 
-DROP TABLE IF EXISTS `sys_role_menu`;
 CREATE TABLE `sys_role_menu` (
   `role_id` INTEGER NOT NULL,
   `menu_id` INTEGER NOT NULL,
@@ -1181,7 +1015,6 @@ INSERT INTO `sys_role_menu` (`role_id`, `menu_id`) VALUES(7222985345490620417, 7
 INSERT INTO `sys_role_menu` (`role_id`, `menu_id`) VALUES(3, 7402702074216879104);
 INSERT INTO `sys_role_menu` (`role_id`, `menu_id`) VALUES(4, 7402702074216879104);
 
-DROP TABLE IF EXISTS `sys_user`;
 CREATE TABLE `sys_user` (
   `id` INTEGER NOT NULL PRIMARY KEY,
   `dept_id` INTEGER NOT NULL,
@@ -1215,7 +1048,6 @@ INSERT INTO `sys_user` (`id`, `dept_id`, `role_id`, `user_name`, `nick_name`, `u
 INSERT INTO `sys_user` (`id`, `dept_id`, `role_id`, `user_name`, `nick_name`, `user_type`, `email`, `phonenumber`, `sex`, `avatar`, `password`, `status`, `login_ip`, `login_date`, `create_dept`, `create_by`, `created_at`, `update_by`, `updated_at`, `deleted_at`, `remark`) VALUES(7223731680347033600, 7223731313261547520, 7222985345490620417, 'test5', 'test5', 'sys_user', 'test5@qq.com', '0588445337', NULL, NULL, '$argon2id$v=19$m=19456,t=2,p=1$VsofXU4ao39GasijfbQvjw$sASrh2idw664BmrRN8XPguppliyXbFmYJhvclNtSi3w', NULL, '', '2024-07-03 01:17:31', NULL, NULL, '2024-07-03 01:17:31', NULL, NULL, NULL, NULL);
 INSERT INTO `sys_user` (`id`, `dept_id`, `role_id`, `user_name`, `nick_name`, `user_type`, `email`, `phonenumber`, `sex`, `avatar`, `password`, `status`, `login_ip`, `login_date`, `create_dept`, `create_by`, `created_at`, `update_by`, `updated_at`, `deleted_at`, `remark`) VALUES(7402727913407026176, 101, 3, 'test6', 'test7', 'sys_user', 'test7@qq.com', NULL, NULL, NULL, '$argon2id$v=19$m=19456,t=2,p=1$gD8LZFl1wYA5iG8kf97ELw$pl5iL7eE7U5p97o6mu92vbft0VwsjbTa3iATXSKkJRw', '0', '', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
 
-DROP TABLE IF EXISTS `sys_user_dept`;
 CREATE TABLE `sys_user_dept` (
   `user_id` INTEGER NOT NULL,
   `dept_id` INTEGER NOT NULL,
@@ -1232,7 +1064,6 @@ INSERT INTO `sys_user_dept` (`user_id`, `dept_id`) VALUES(3, 104);
 INSERT INTO `sys_user_dept` (`user_id`, `dept_id`) VALUES(7222299781468655617, 104);
 INSERT INTO `sys_user_dept` (`user_id`, `dept_id`) VALUES(7223731680347033600, 7223731313261547520);
 
-DROP TABLE IF EXISTS `sys_user_post`;
 CREATE TABLE `sys_user_post` (
   `user_id` INTEGER NOT NULL,
   `post_id` INTEGER NOT NULL,
@@ -1243,7 +1074,6 @@ CREATE INDEX `idx_sys_user_post_post_id` ON `sys_user_post` (`post_id`);
 
 INSERT INTO `sys_user_post` (`user_id`, `post_id`) VALUES(1, 1);
 
-DROP TABLE IF EXISTS `sys_user_role`;
 CREATE TABLE `sys_user_role` (
   `user_id` INTEGER NOT NULL,
   `role_id` INTEGER NOT NULL,
@@ -1261,7 +1091,6 @@ INSERT INTO `sys_user_role` (`user_id`, `role_id`) VALUES(4, 4);
 INSERT INTO `sys_user_role` (`user_id`, `role_id`) VALUES(7222295451336314881, 4);
 INSERT INTO `sys_user_role` (`user_id`, `role_id`) VALUES(7223731680347033600, 7222985345490620417);
 
-DROP TABLE IF EXISTS `sys_white_jwt`;
 CREATE TABLE `sys_white_jwt` (
   `jid` INTEGER NOT NULL PRIMARY KEY,
   `uid` INTEGER NOT NULL,
@@ -1297,7 +1126,6 @@ INSERT INTO `sys_white_jwt` (`jid`, `uid`, `token_id`, `info_id`, `token_expr`, 
 INSERT INTO `sys_white_jwt` (`jid`, `uid`, `token_id`, `info_id`, `token_expr`, `created_at`, `update_at`, `deleted_at`) VALUES(7467616830538814464, 1, 7467616830505260032, 7467616830505260033, 1781023394, '2026-06-03 00:43:14', '2026-06-03 00:43:14', NULL);
 INSERT INTO `sys_white_jwt` (`jid`, `uid`, `token_id`, `info_id`, `token_expr`, `created_at`, `update_at`, `deleted_at`) VALUES(7467626537966015488, 1, 7467626537877935104, 7467626537877935105, 1781025708, '2026-06-03 01:21:48', '2026-06-03 01:21:48', NULL);
 
-DROP TABLE IF EXISTS `test_api`;
 CREATE TABLE `test_api` (
   `id` INTEGER NOT NULL PRIMARY KEY,
   `name` TEXT NOT NULL,
@@ -1309,7 +1137,6 @@ CREATE TABLE `test_api` (
 
 INSERT INTO `test_api` (`id`, `name`, `age`, `email`, `created_at`, `updated_at`) VALUES(7402976005653959680, '韶颖', 86, 'uclgm3.tny@139.com', '2025-12-06 15:43:40', '2025-12-06 15:43:40');
 
-DROP TABLE IF EXISTS `test_article`;
 CREATE TABLE `test_article` (
   `id` INTEGER NOT NULL PRIMARY KEY,
   `category_id` INTEGER NOT NULL,
@@ -1329,7 +1156,6 @@ CREATE TABLE `test_article` (
 
 CREATE INDEX `idx_test_article_idx_category_id` ON `test_article` (`category_id`);
 
-DROP TABLE IF EXISTS `test_category`;
 CREATE TABLE `test_category` (
   `id` INTEGER NOT NULL PRIMARY KEY,
   `name` TEXT NOT NULL,
@@ -1352,7 +1178,6 @@ INSERT INTO `test_category` (`id`, `name`, `description`, `sort`, `status`, `cov
 INSERT INTO `test_category` (`id`, `name`, `description`, `sort`, `status`, `cover`, `is_active`, `weight`, `view_count`, `created_at`, `updated_at`) VALUES(7462563304137724928, '驾驭', '驾驭', 0, 'active', NULL, 0, 0, 1, '2026-05-20 02:02:19', '2026-05-20 02:02:19');
 INSERT INTO `test_category` (`id`, `name`, `description`, `sort`, `status`, `cover`, `is_active`, `weight`, `view_count`, `created_at`, `updated_at`) VALUES(7462563461537371136, '但凡', '但凡', 0, 'active', NULL, 0, 0, 0, '2026-05-20 02:02:57', '2026-05-20 02:02:57');
 
-DROP TABLE IF EXISTS `test_data_scope`;
 CREATE TABLE `test_data_scope` (
   `id` INTEGER NOT NULL PRIMARY KEY,
   `title` TEXT NOT NULL,
@@ -1381,237 +1206,3 @@ INSERT INTO `test_data_scope` (`id`, `title`, `content`, `dept_id`, `owner_id`, 
 INSERT INTO `test_data_scope` (`id`, `title`, `content`, `dept_id`, `owner_id`, `status`, `created_at`, `updated_at`, `deleted_at`) VALUES(7403506317010048000, 'fgdfsg ', 'sdfgsdfg123', 103, 7222295451336314881, '0', '2025-12-08 02:50:56', '2025-12-08 02:56:49', NULL);
 INSERT INTO `test_data_scope` (`id`, `title`, `content`, `dept_id`, `owner_id`, `status`, `created_at`, `updated_at`, `deleted_at`) VALUES(7403508171047605248, '955', '456', 100, 1, '0', '2025-12-08 02:58:19', '2025-12-08 02:58:19', NULL);
 INSERT INTO `test_data_scope` (`id`, `title`, `content`, `dept_id`, `owner_id`, `status`, `created_at`, `updated_at`, `deleted_at`) VALUES(7403508420336063488, '测试6', '测试6的数据', 101, 7402727913407026176, '0', '2025-12-08 02:59:18', '2025-12-08 02:59:18', NULL);
-
-DROP TABLE IF EXISTS `wx_accounts`;
-CREATE TABLE `wx_accounts` (
-  `id` INTEGER NOT NULL PRIMARY KEY,
-  `app_id` TEXT NOT NULL,
-  `app_secret` TEXT NOT NULL,
-  `account_name` TEXT NOT NULL,
-  `account_type` INTEGER NOT NULL,
-  `original_id` TEXT,
-  `wechat_id` TEXT,
-  `status` INTEGER,
-  `message_mode` INTEGER NOT NULL,
-  `access_token` TEXT,
-  `token_expires_at` TEXT,
-  `server_url` TEXT,
-  `token` TEXT,
-  `encoding_aes_key` TEXT,
-  `created_at` TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `updated_at` TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  UNIQUE (`app_id`)
-);
-
-DROP TABLE IF EXISTS `wx_auto_replies`;
-CREATE TABLE `wx_auto_replies` (
-  `id` INTEGER NOT NULL PRIMARY KEY,
-  `account_id` INTEGER NOT NULL,
-  `reply_type` INTEGER NOT NULL,
-  `keyword` TEXT,
-  `match_type` INTEGER,
-  `message_type` TEXT NOT NULL,
-  `content` TEXT,
-  `media_id` TEXT,
-  `title` TEXT,
-  `description` TEXT,
-  `pic_url` TEXT,
-  `url` TEXT,
-  `music_url` TEXT,
-  `hq_music_url` TEXT,
-  `thumb_media_id` TEXT,
-  `status` INTEGER,
-  `priority` INTEGER,
-  `created_at` TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `updated_at` TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE INDEX `idx_wx_auto_replies_account_id` ON `wx_auto_replies` (`account_id`);
-
-DROP TABLE IF EXISTS `wx_materials`;
-CREATE TABLE `wx_materials` (
-  `id` INTEGER NOT NULL PRIMARY KEY,
-  `account_id` INTEGER NOT NULL,
-  `media_type` TEXT NOT NULL,
-  `media_id` TEXT,
-  `name` TEXT,
-  `url` TEXT,
-  `local_path` TEXT,
-  `file_size` INTEGER,
-  `content_type` TEXT,
-  `width` INTEGER,
-  `height` INTEGER,
-  `duration` INTEGER,
-  `description` TEXT,
-  `title` TEXT,
-  `introduction` TEXT,
-  `thumb_media_id` TEXT,
-  `thumb_url` TEXT,
-  `content_source_url` TEXT,
-  `digest` TEXT,
-  `author` TEXT,
-  `content` TEXT,
-  `news_items` TEXT,
-  `is_permanent` INTEGER NOT NULL DEFAULT 0,
-  `sync_status` INTEGER NOT NULL DEFAULT 0,
-  `synced_at` TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `created_at` TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `updated_at` TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE INDEX `idx_wx_materials_account_id` ON `wx_materials` (`account_id`);
-
-DROP TABLE IF EXISTS `wx_menus`;
-CREATE TABLE `wx_menus` (
-  `id` INTEGER NOT NULL PRIMARY KEY,
-  `account_id` INTEGER NOT NULL,
-  `parent_id` INTEGER,
-  `menu_name` TEXT NOT NULL,
-  `menu_type` TEXT NOT NULL,
-  `menu_key` TEXT,
-  `url` TEXT,
-  `media_id` TEXT,
-  `appid` TEXT,
-  `pagepath` TEXT,
-  `article_id` TEXT,
-  `sort_order` INTEGER,
-  `status` INTEGER,
-  `created_at` TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `updated_at` TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE INDEX `idx_wx_menus_account_id` ON `wx_menus` (`account_id`);
-
-DROP TABLE IF EXISTS `wx_messages`;
-CREATE TABLE `wx_messages` (
-  `id` INTEGER NOT NULL PRIMARY KEY,
-  `account_id` INTEGER NOT NULL,
-  `openid` TEXT NOT NULL,
-  `msg_id` INTEGER,
-  `msg_type` TEXT NOT NULL,
-  `direction` INTEGER NOT NULL,
-  `content` TEXT,
-  `media_id` TEXT,
-  `pic_url` TEXT,
-  `voice_format` TEXT,
-  `recognition` TEXT,
-  `thumb_media_id` TEXT,
-  `msg_title` TEXT,
-  `msg_description` TEXT,
-  `link_url` TEXT,
-  `event_type` TEXT,
-  `event_key` TEXT,
-  `reply_msg_id` INTEGER,
-  `is_auto_reply` INTEGER,
-  `created_at` TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE INDEX `idx_wx_messages_account_id` ON `wx_messages` (`account_id`);
-
-DROP TABLE IF EXISTS `wx_pay_orders`;
-CREATE TABLE `wx_pay_orders` (
-  `id` INTEGER NOT NULL PRIMARY KEY,
-  `account_id` INTEGER NOT NULL,
-  `out_trade_no` TEXT NOT NULL,
-  `transaction_id` TEXT,
-  `openid` TEXT NOT NULL,
-  `body` TEXT NOT NULL,
-  `total_fee` INTEGER NOT NULL,
-  `fee_type` TEXT,
-  `trade_type` TEXT NOT NULL,
-  `spbill_create_ip` TEXT,
-  `notify_url` TEXT NOT NULL,
-  `prepay_id` TEXT,
-  `code_url` TEXT,
-  `mch_id` TEXT NOT NULL,
-  `trade_state` TEXT,
-  `trade_state_desc` TEXT,
-  `attach` TEXT,
-  `time_expire` TEXT,
-  `created_at` TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `updated_at` TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE INDEX `idx_wx_pay_orders_account_id` ON `wx_pay_orders` (`account_id`);
-
-DROP TABLE IF EXISTS `wx_pay_refunds`;
-CREATE TABLE `wx_pay_refunds` (
-  `id` INTEGER NOT NULL PRIMARY KEY,
-  `account_id` INTEGER NOT NULL,
-  `out_trade_no` TEXT NOT NULL,
-  `out_refund_no` TEXT NOT NULL,
-  `transaction_id` TEXT,
-  `refund_id` TEXT,
-  `total_fee` INTEGER NOT NULL,
-  `refund_fee` INTEGER NOT NULL,
-  `refund_reason` TEXT,
-  `created_at` TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `updated_at` TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE INDEX `idx_wx_pay_refunds_account_id` ON `wx_pay_refunds` (`account_id`);
-
-DROP TABLE IF EXISTS `wx_template_logs`;
-CREATE TABLE `wx_template_logs` (
-  `id` INTEGER NOT NULL PRIMARY KEY,
-  `account_id` INTEGER NOT NULL,
-  `template_id` TEXT NOT NULL,
-  `openid` TEXT NOT NULL,
-  `content` TEXT,
-  `miniprogram_appid` TEXT,
-  `miniprogram_pagepath` TEXT,
-  `msg_id` INTEGER,
-  `errcode` INTEGER,
-  `errmsg` TEXT,
-  `status` INTEGER,
-  `created_at` TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE INDEX `idx_wx_template_logs_account_id` ON `wx_template_logs` (`account_id`);
-
-DROP TABLE IF EXISTS `wx_templates`;
-CREATE TABLE `wx_templates` (
-  `id` INTEGER NOT NULL PRIMARY KEY,
-  `account_id` INTEGER NOT NULL,
-  `template_id` TEXT NOT NULL,
-  `title` TEXT,
-  `industry` TEXT,
-  `content` TEXT,
-  `example` TEXT,
-  `template_type` TEXT,
-  `status` INTEGER,
-  `created_at` TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `updated_at` TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE INDEX `idx_wx_templates_account_id` ON `wx_templates` (`account_id`);
-
-DROP TABLE IF EXISTS `wx_users`;
-CREATE TABLE `wx_users` (
-  `id` INTEGER NOT NULL PRIMARY KEY,
-  `account_id` INTEGER NOT NULL,
-  `openid` TEXT NOT NULL,
-  `unionid` TEXT,
-  `nickname` TEXT,
-  `sex` INTEGER,
-  `city` TEXT,
-  `country` TEXT,
-  `province` TEXT,
-  `language` TEXT,
-  `headimgurl` TEXT,
-  `subscribe_time` TEXT,
-  `unsubscribe_time` TEXT,
-  `subscribe_status` INTEGER,
-  `remark` TEXT,
-  `subscribe_scene` TEXT,
-  `qr_scene` TEXT,
-  `qr_scene_str` TEXT,
-  `last_interact_time` TEXT,
-  `message_count` INTEGER,
-  `created_at` TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `updated_at` TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE INDEX `idx_wx_users_account_id` ON `wx_users` (`account_id`);
-
-COMMIT;

@@ -35,7 +35,8 @@ impl BotApiClient {
     pub fn with_proxy(token: &str, proxy_url: Option<&str>) -> Result<Self> {
         let mut builder = reqwest::Client::builder()
             .timeout(Duration::from_secs(30))
-            .no_proxy();
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none());
         if let Some(proxy_url) = proxy_url {
             let normalized = proxy_url
                 .replace("socks5h://", "socks5://")
@@ -87,14 +88,19 @@ impl BotApiClient {
             .map_err(|e| Error::Message(format!("请求 {method} 失败: {}", e.without_url())))?;
 
         let status = resp.status();
-        let text: String = resp.text().await.unwrap_or_default();
-        let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+        let text = resp.text().await.map_err(|error| {
+            Error::Message(format!("读取 {method} 响应失败: {}", error.without_url()))
+        })?;
+        let v: Value = serde_json::from_str(&text).map_err(|error| {
+            Error::Message(format!("Bot API {method} 返回了无效 JSON: {error}"))
+        })?;
 
         if !status.is_success() {
             let desc = v
                 .get("description")
                 .and_then(Value::as_str)
-                .unwrap_or("未知错误");
+                .unwrap_or("未知错误")
+                .replace(&self.token, "[已隐藏]");
             return Err(Error::Message(format!(
                 "Bot API {method} 失败 (HTTP {status}): {desc}"
             )));
@@ -103,7 +109,8 @@ impl BotApiClient {
             let desc = v
                 .get("description")
                 .and_then(Value::as_str)
-                .unwrap_or("未知错误");
+                .unwrap_or("未知错误")
+                .replace(&self.token, "[已隐藏]");
             return Err(Error::Message(format!("Bot API {method} 返回失败: {desc}")));
         }
         Ok(v)
@@ -466,7 +473,6 @@ mod tests {
         assert_eq!(chats[0].chat_id, -1001);
         assert_eq!(chats[1].username, "b");
     }
-
     #[test]
     fn bot_api_file_paths_reject_absolute_and_parent_paths() {
         for path in ["/etc/passwd", "../secret", "photos/../../secret"] {

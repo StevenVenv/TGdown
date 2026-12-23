@@ -33,7 +33,11 @@ pub async fn check_bot(bot_id: i64) -> Result<CheckResult> {
             };
             Ok(CheckResult {
                 status: status.to_string(),
-                message: format!("Token 无效：{msg}"),
+                message: if status == "1" {
+                    format!("Token 无效：{msg}")
+                } else {
+                    format!("暂时无法确认连接：{msg}")
+                },
             })
         }
     }
@@ -49,15 +53,27 @@ pub async fn refresh_all_bot_status() -> Result<(usize, usize)> {
 
     let mut ok = 0usize;
     let mut bad = 0usize;
+    let mut failed_writes = 0;
     for bot in &bots {
-        if let Ok(r) = check_bot(bot.id).await {
-            TgAccountModel::update_status(bot.id, &r.status, &r.message).await?;
-            if r.status == "0" {
-                ok += 1;
-            } else {
-                bad += 1;
-            }
+        let status = match check_bot(bot.id).await {
+            Ok(check) => check.status,
+            Err(_) => "2".into(),
+        };
+        if TgAccountModel::update_status(bot.id, &status)
+            .await
+            .is_err()
+        {
+            failed_writes += 1;
+        } else if status == "0" {
+            ok += 1;
+        } else {
+            bad += 1;
         }
+    }
+    if failed_writes > 0 {
+        return Err(Error::Message(format!(
+            "检测完成，{ok} 个正常，{bad} 个异常，{failed_writes} 个状态写入失败"
+        )));
     }
     Ok((ok, bad))
 }

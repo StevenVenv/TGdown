@@ -1,5 +1,18 @@
 # QiLuo - Rust Admin Dashboard & Backend Management Platform
 
+## TGdown in this repository
+
+This checkout is TGdown: a Telegram account, bot, media download, and publishing rules application built on a shared QiLuo Vue administration shell. It includes the Rust backend and the [TGdown frontend](qiluo_vue/README.md). The QiLuo overview below supplies upstream framework background; use these guides for this checkout's current setup and behavior:
+
+- [Single-core, 1 GiB deployment guide (Chinese)](docs/TG_LOWMEM.md)
+- [Runtime performance and code review (Chinese)](docs/TG_RUNTIME_AUDIT.md)
+- [Telegram workflow review, recovery and regression tests (Chinese)](docs/TG_FULL_AUDIT.md)
+- [Frontend setup](qiluo_vue/README.md)
+- [Frontend maintenance guide](docs/TG_FRONTEND_GUIDE.md)
+- [Frontend performance measurements](docs/TG_FRONTEND_EXPERIENCE.md)
+- [Frontend validation steps and results](docs/TG_FRONTEND_UI_VALIDATION.md)
+- [Earlier TG frontend audit](docs/TG_FRONTEND_AUDIT.md)
+
 <a href="https://www.qiluo.vip/" target="_blank">
   <img src="https://www.qiluo.vip/logo.png" alt="QiLuo" width="150" style="height: auto;">
 </a>
@@ -23,13 +36,12 @@
 
 ## 📖 Project Overview
 
-QiLuo is an enterprise-grade **Rust admin dashboard** and **backend management platform** built with Axum, Sea-ORM, and Vue 3. It provides a complete **admin panel** and **CMS** solution with RBAC permission control, multi-tenancy, read-write splitting, scheduled tasks, WeChat integration, and system monitoring — ideal for building secure, high-performance **backend admin systems** and **SaaS platforms**.
+QiLuo is an enterprise-grade **Rust admin dashboard** and **backend management platform** built with Axum, Sea-ORM, and Vue 3. It provides a complete **admin panel** and **CMS** solution with RBAC permission control, multi-tenancy, read-write splitting, scheduled tasks, and system monitoring — ideal for building secure, high-performance **backend admin systems** and **SaaS platforms**.
 
 ## ✨ Core Features
 
 - **🦀 Rust Ecosystem** — Built on Rust + Axum + Sea-ORM + JWT, with excellent performance and memory safety
 - **🔐 Permission Management** — Complete RBAC permission system, supporting multi-dimensional permission control for users, roles, menus, and APIs
-- **📱 WeChat Integration** — Built-in WeChat official account management, supporting menu configuration, message management, user management, and automatic replies
 - **⚡ High Performance** — Asynchronous architecture, supporting high concurrency and fast response speed
 - **🌐 Distributed** — Supports cluster deployment, multiple data sources, and distributed architecture
 - **📊 System Monitoring** — Real-time server status monitoring, online user management, and operation log tracking
@@ -73,7 +85,7 @@ QiLuo is an enterprise-grade **Rust admin dashboard** and **backend management p
 Before running the project, ensure your system has the following software installed:
 
 - **Rust** >= 1.70.0 ([Installation Guide](https://rustup.rs/))
-- **MySQL** >= 8.0 or **SQLite** >= 3.35
+- **SQLite** >= 3.35 (default) or **MySQL** >= 8.0
 - **Redis** >= 6.0 (optional, for caching)
 - **Node.js** >= 16.0.0 (for frontend development)
 
@@ -145,16 +157,19 @@ cd qiluo_tauri
 ---
 ### 2. Configure Database
 
-Edit the configuration file in the `config/` directory to set database connection information:
+The default build uses local SQLite. On Debian or Ubuntu install `pkg-config` and `libsqlite3-dev` before building. Run from the project root with a writable `data/` directory. For containers, persist `/app/data` across replacements.
 
-```toml
-[database]
-url = "mysql://username:password@localhost:3306/qiluo"
-# Or use SQLite
-# url = "sqlite:data/qiluo.db"
+`config/development.yaml` uses these settings by default.
+
+```yaml
+databases:
+  - name: primary
+    uri: "sqlite://data/qiluo.db?mode=rwc"
+    bootstrap: true
+    max_connections: 4
 ```
 
-Create the database and import the qiluo.sql file.
+The first start creates `data/qiluo.db` and loads the bundled schema and sample records only into an empty database. Review the sample accounts before exposing a new installation. Existing MySQL data requires a separate migration. For a migrated database, use `mode=rw` and `bootstrap: false` so a missing file causes startup to fail. Use SQLite's `.backup` command to back up a running database in WAL mode.
 
 ### 3. Start the Project
 
@@ -219,7 +234,7 @@ qiluo/
 ├── 📁 src/                  # Source code
 │   ├── 📁 api/              # API controllers
 │   │   ├── 📁 sys_controll/ # System management interfaces
-│   │   └── 📁 wechat/       # WeChat interfaces
+│   │   └── 📁 tg/           # Telegram interfaces
 │   ├── 📁 cache/            # Cache management
 │   ├── 📁 common/           # Common modules
 │   ├── 📁 config/           # Configuration module
@@ -289,14 +304,6 @@ qiluo_vue/
 - ⏰ **Scheduled Tasks** — Task configuration, execution monitoring
 - 🔌 **API Permissions** — Interface-level permission control
 
-### WeChat Management
-
-- 📱 **Official Account Management** — Multi-account configuration management
-- 📋 **Menu Management** — Custom menu creation and publishing
-- 💬 **Message Management** — Message sending/receiving and history records
-- 👤 **User Management** — Fan information management
-- 🤖 **Auto-reply** — Keyword intelligent reply
-
 ## 🔑 Default Account
 
 When running the system for the first time, you can log in with the following default administrator account:
@@ -356,7 +363,7 @@ We welcome contributions in any form, including but not limited to:
 - 📝 Improving documentation
 - 🔧 Submitting code patches
 
-Before submitting contributions, please read our [Contribution Guide](CONTRIBUTING.md).
+Before submitting contributions, please read our contribution guidance.
 
 ## 💰 Become a Sponsor
 
@@ -365,7 +372,6 @@ If you would like to support the development of this project, you can become a s
 <div align="center">
   <table>
     <tr>
-      <td align="center"><img src="https://www.qiluo.vip/assets/sponsor/wechat.jpg" width="200" alt="WeChat Pay" /><br><strong>WeChat Pay</strong></td>
       <td align="center"><img src="https://www.qiluo.vip/assets/sponsor/alipay.jpg" width="200" alt="Alipay" /><br><strong>Alipay</strong></td>
     </tr>
   </table>
@@ -407,7 +413,7 @@ Special thanks to the following open-source projects:
 ## 🙏 Special Thanks
 
 The growth of this project wouldn't be possible without support from our community ❤️  
-- Thanks to WeChat user **Mù Tóu Rén** for contributing the complete Docker configuration files;  
+- Thanks to **Mù Tóu Rén** for contributing the complete Docker configuration files;
 - Thanks to QQ user **Shèn Dú** for the generous donation of ¥20!
 - And a big thank you to **everyone** who has starred the repo, opened issues, or voted on features—your engagement keeps this project alive!
 
@@ -419,4 +425,4 @@ We truly appreciate every bit of your support!
 
 <!-- GitHub search indexes README text. These keywords help users discover this project. -->
 
-`rust` `axum` `admin-dashboard` `admin-panel` `backend-management` `vue3` `sea-orm` `rbac` `cms` `content-management-system` `jwt` `redis` `mysql` `sqlite` `tokio` `element-plus` `rust-lang` `admin-template` `saas` `multi-tenant` `read-write-splitting` `scheduled-tasks` `wechat` `dashboard` `web-framework` `orm` `async`
+`rust` `axum` `admin-dashboard` `admin-panel` `backend-management` `vue3` `sea-orm` `rbac` `cms` `content-management-system` `jwt` `redis` `mysql` `sqlite` `tokio` `element-plus` `rust-lang` `admin-template` `saas` `multi-tenant` `read-write-splitting` `scheduled-tasks` `dashboard` `web-framework` `orm` `async`

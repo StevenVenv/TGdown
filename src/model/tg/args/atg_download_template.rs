@@ -225,6 +225,15 @@ impl TgTemplateRules {
         {
             return Err("按日期回溯时必须填写开始日期".into());
         }
+        if self.backfill_mode == "date"
+            && chrono::NaiveDate::parse_from_str(
+                self.backfill_date.as_deref().unwrap_or_default().trim(),
+                "%Y-%m-%d",
+            )
+            .is_err()
+        {
+            return Err("回溯起始日期格式无效，请使用 YYYY-MM-DD".into());
+        }
         if self.min_size_mb > 102400 || self.max_size_mb > 102400 {
             return Err("文件大小范围最多为 102400 MB".into());
         }
@@ -233,6 +242,10 @@ impl TgTemplateRules {
         }
         if self.video_width > 7680 || self.image_max_width > 7680 {
             return Err("媒体宽度最多为 7680 像素".into());
+        }
+        if self.publish_mode == "forward" && (self.preview_enabled || self.upload_mode != "account")
+        {
+            return Err("原样转发只支持已登录账号，不能同时生成视频预览".into());
         }
         if self.preview_enabled {
             if self.preview_duration_secs == 0 || self.preview_duration_secs > 3600 {
@@ -282,8 +295,16 @@ impl TgTemplateRules {
         if self.caption_mode == "template" && self.caption_template.trim().is_empty() {
             return Err("标题模板不能为空".into());
         }
-        if !self.bot_api_url.starts_with("http://") && !self.bot_api_url.starts_with("https://") {
-            return Err("Bot API 地址必须以 http:// 或 https:// 开头".into());
+        let api_url = reqwest::Url::parse(self.bot_api_url.trim());
+        if !api_url.is_ok_and(|url| {
+            matches!(url.scheme(), "http" | "https")
+                && url.host_str().is_some()
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.query().is_none()
+                && url.fragment().is_none()
+        }) {
+            return Err("Bot API 地址无效，只能使用不含凭据和参数的 HTTP(S) 服务地址".into());
         }
         if self.exclude_keywords.len() > 100 || self.caption_replacements.len() > 100 {
             return Err("模板关键词或替换规则过多".into());

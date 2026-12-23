@@ -15,10 +15,11 @@ pub async fn save(VJson(arg): VJson<TgProxySave>) -> impl IntoResponse {
     if let Err(e) = arg.validate() {
         return ApiResponse::bad_request(format!("参数校验失败: {e}"));
     }
-    if arg.enable == "1" {
-        if let Err(e) = crate::common::util::normalize_proxy_host(&arg.host) {
-            return ApiResponse::bad_request(format!("代理地址格式错误: {e}"));
-        }
+    if !matches!(arg.enable.as_str(), "0" | "1") || arg.proxy_type != "socks5" {
+        return ApiResponse::bad_request("代理状态或类型无效");
+    }
+    if let Err(e) = crate::common::util::normalize_proxy_host(&arg.host) {
+        return ApiResponse::bad_request(format!("代理地址格式错误: {e}"));
     }
     let r = TgProxyModel::save(arg).await;
     if r.is_ok() {
@@ -40,26 +41,20 @@ pub async fn test(VJson(arg): VJson<TgProxyTest>) -> impl IntoResponse {
 
 /// 测试当前已保存的代理配置
 pub async fn test_saved() -> impl IntoResponse {
-    let cfg = match TgProxyModel::get().await {
-        Ok(c) => c,
-        Err(e) => return ApiResponse::bad_request(format!("{e}")),
-    };
-
-    if cfg.host.trim().is_empty() || cfg.port <= 0 {
-        return ApiResponse::bad_request("尚未配置代理地址");
+    let result = async {
+        let saved = TgProxyModel::saved_for_check().await?;
+        let started = std::time::Instant::now();
+        let result = proxy_test::test_proxy(&saved).await;
+        let (latency, error) = match &result {
+            Ok(check) => (check.latency_ms, None),
+            Err(error) => (
+                started.elapsed().as_millis() as i32,
+                Some(format!("{error}")),
+            ),
+        };
+        TgProxyModel::record_check(&saved, latency, error).await?;
+        result.map_err(|error| crate::common::error::Error::bad_request(format!("{error}")))
     }
-
-    let arg = TgProxyTest {
-        host: cfg.host,
-        port: cfg.port,
-        username: cfg.username,
-        // 已保存的密码无法还原明文，此处为空
-        // 如需带密码测试，请在页面上重新输入密码后使用「测试」按钮
-        password: String::new(),
-    };
-
-    match proxy_test::test_proxy(&arg).await {
-        Ok(res) => ApiResponse::ok(res),
-        Err(e) => ApiResponse::bad_request(format!("{e}")),
-    }
+    .await;
+    ApiResponse::from_result(result)
 }
