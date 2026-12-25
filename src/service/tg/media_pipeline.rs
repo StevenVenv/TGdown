@@ -2068,7 +2068,8 @@ mod delivery_tests {
         let first = batch[0].processed_path.clone().unwrap();
         let second = batch[1].processed_path.clone().unwrap();
         assert_ne!(first, second);
-        assert!(first.ends_with("/photo.png") && second.ends_with("/photo.png"));
+        assert!(Path::new(&first).ends_with("photo.png"));
+        assert!(Path::new(&second).ends_with("photo.png"));
         assert_ne!(
             std::fs::read(&first).unwrap(),
             std::fs::read(&second).unwrap()
@@ -2302,11 +2303,8 @@ mod delivery_tests {
         assert_eq!(saved[0].checksum.as_deref(), Some("previous"));
         assert!(saved[0].processed_path.is_none());
         assert_eq!(saved[1].published_message_ids, [778]);
-        assert!(saved[1]
-            .processed_path
-            .as_deref()
-            .unwrap()
-            .ends_with("/19/item-2.bin"));
+        let processed = Path::new(saved[1].processed_path.as_deref().unwrap());
+        assert!(processed.ends_with("19/item-2.bin"));
         {
             let log = requests.lock().unwrap();
             assert_eq!(log.len(), 1);
