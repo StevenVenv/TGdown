@@ -1,13 +1,5 @@
 <script setup lang="tsx">
-import {
-  computed,
-  onActivated,
-  onDeactivated,
-  onMounted,
-  onUnmounted,
-  ref,
-  watch
-} from 'vue'
+import { computed, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   ElAlert,
@@ -819,7 +811,11 @@ onUnmounted(() => {
             class="tg-download__dialog-select"
             @update:model-value="applySelectedTemplate"
           >
-            <ElOption v-if="templateMissing" :value="selectedTemplateId" label="模板已失效" disabled />
+            <ElOption
+              v-if="templateMissing"
+              :value="selectedTemplateId"
+              label="模板已失效"
+              disabled />
             <ElOption
               v-for="template in templates"
               :key="template.id"
